@@ -8,3 +8,6 @@
 ## V0.2 (candidate)
 - Connexion Supabase, session persistante, lecture du profil et du foyer.
 - Stocks et recettes toujours fictifs. Tests réels en attente.
+
+## V0.3
+Stocks Supabase, actualisation toutes les 15 secondes, modification et filtres. Tests réels à effectuer.
