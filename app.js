@@ -41,7 +41,22 @@ function restorePage(uid) {
     } catch (e) {}
 }
 
-function show(id) {
+functionfunction show(id) {
+    active = id;
+
+    try {
+        if (activeUser) {
+            sessionStorage.setItem('marmit-page:' + activeUser, id);
+        }
+    } catch (e) {}
+
+    search.value = '';
+    render();
+
+    if (id === 'courses') {
+        loadShopping();
+    }
+} show(id) {
     active = id;
     try {
         if (activeUser) {
