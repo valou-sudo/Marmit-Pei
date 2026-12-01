@@ -1,3 +1,7 @@
+## V0.3.1
+- Conservation de la rubrique au retour dans l’application et après actualisation du même onglet.
+- Les événements de connexion répétés ne réinitialisent plus les stocks.
+
 # Historique
 
 ## V0.1 - 2026-12-01
