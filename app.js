@@ -41,7 +41,7 @@ function restorePage(uid) {
     } catch (e) {}
 }
 
-functionfunction show(id) {
+function show(id) {
     active = id;
 
     try {
@@ -56,15 +56,6 @@ functionfunction show(id) {
     if (id === 'courses') {
         loadShopping();
     }
-} show(id) {
-    active = id;
-    try {
-        if (activeUser) {
-            sessionStorage.setItem('marmit-page:' + activeUser, id);
-        }
-    } catch (e) {}
-    search.value = '';
-    render();
 }
 
 function render() {
