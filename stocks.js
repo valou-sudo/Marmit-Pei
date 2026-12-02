@@ -162,7 +162,13 @@ function editStock(x) {
     q.step = 'any';
     q.required = true;
 
-    field('unit','Unité','text',x?.unit??'pièce').required = true;
+    const unitLabel = el('label','Unité');
+    const unitSelect = createShoppingUnit(x?.unit || 'pièce');
+
+    unitSelect.name = 'unit';
+    unitLabel.append(unitSelect);
+    f.append(unitLabel);
+    fields.unit = unitSelect;
 
     field('storage','Rangement','',x?.storage??'placard',[
         ['frigo','Frigo'],
