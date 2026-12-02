@@ -1,5 +1,42 @@
 'use strict';
 
+const shoppingUnits = [
+    'pièce',
+    'kg',
+    'g',
+    'L',
+    'cL',
+    'mL',
+    'paquet',
+    'boîte',
+    'bouteille',
+    'sachet',
+    'botte',
+    'barquette',
+    'douzaine'
+];
+
+function createShoppingUnit(value = 'pièce') {
+    const select = document.createElement('select');
+    select.required = true;
+    select.setAttribute('aria-label', 'Unité');
+
+    const units = [...shoppingUnits];
+
+    if (value && !units.includes(value)) {
+        units.push(value);
+    }
+
+    for (const unit of units) {
+        const option = el('option', unit);
+        option.value = unit;
+        select.append(option);
+    }
+
+    select.value = value;
+    return select;
+}
+
 function getLowStocks() {
     return stockRows.filter(x =>
         x.permanent &&
@@ -29,6 +66,7 @@ async function loadShopping() {
             .order('created_at');
 
         if (error) throw error;
+
         if (epoch !== stockEpoch ||
             request !== shoppingRequest) return;
 
@@ -43,8 +81,11 @@ async function loadShopping() {
         shoppingError = 'Courses indisponibles.';
     }
 
-    if (active === 'courses' &&
-        !content.querySelector('form')?.contains(document.activeElement)) {
+    if (
+        active === 'courses' &&
+        !content.querySelector('form')?.contains(document.activeElement) &&
+        !content.querySelector('dialog[open]')
+    ) {
         render();
     }
 }
@@ -70,9 +111,13 @@ async function changeShopping(action) {
             shoppingError = 'Modification impossible. Réessayez.';
         }
     } finally {
-        shoppingBusy = false;
-        if (epoch === stockEpoch &&
-            active === 'courses') render();
+        if (epoch === stockEpoch) {
+            shoppingBusy = false;
+
+            if (active === 'courses') {
+                render();
+            }
+        }
     }
 }
 
@@ -109,6 +154,85 @@ function deleteShopping(x) {
             .eq('household_id', stockHome)
             .select('id')
     );
+}
+
+function editShopping(x) {
+    if (shoppingBusy || !stockHome) return;
+
+    const dialog = document.createElement('dialog');
+    const form = document.createElement('form');
+
+    dialog.append(form);
+
+    const name = document.createElement('input');
+    name.value = x.name;
+    name.required = true;
+    name.maxLength = 150;
+    name.setAttribute('aria-label', 'Produit');
+
+    const quantity = document.createElement('input');
+    quantity.type = 'number';
+    quantity.min = '0.001';
+    quantity.step = 'any';
+    quantity.value = x.quantity;
+    quantity.required = true;
+    quantity.setAttribute('aria-label', 'Quantité');
+
+    const unit = createShoppingUnit(x.unit);
+
+    const save = el('button', 'Enregistrer');
+    save.type = 'submit';
+
+    const cancel = el('button', 'Annuler');
+    cancel.type = 'button';
+    cancel.onclick = () => dialog.close();
+
+    form.append(
+        el('h2', 'Modifier le produit'),
+        el('label', 'Produit'),
+        name,
+        el('label', 'Quantité'),
+        quantity,
+        el('label', 'Unité'),
+        unit,
+        save,
+        cancel
+    );
+
+    dialog.addEventListener('close', () => dialog.remove());
+
+    form.onsubmit = async e => {
+        e.preventDefault();
+
+        const newName = name.value.trim();
+        const newQuantity = Number(quantity.value);
+        const newUnit = unit.value;
+
+        if (!newName ||
+            !Number.isFinite(newQuantity) ||
+            newQuantity <= 0 ||
+            !newUnit) return;
+
+        dialog.close();
+
+        await changeShopping(() =>
+            client.from('shopping_items')
+                .update({
+                    name: newName,
+                    quantity: newQuantity,
+                    unit: newUnit
+                })
+                .eq('id', x.id)
+                .eq('household_id', stockHome)
+                .eq('name', x.name)
+                .eq('quantity', x.quantity)
+                .eq('unit', x.unit)
+                .select('id')
+        );
+    };
+
+    content.append(dialog);
+    dialog.showModal();
 }
 
 function renderCourses() {
@@ -169,10 +293,7 @@ function renderCourses() {
     quantity.required = true;
     quantity.setAttribute('aria-label', 'Quantité');
 
-    const unit = document.createElement('input');
-    unit.value = 'pièce';
-    unit.required = true;
-    unit.setAttribute('aria-label', 'Unité');
+    const unit = createShoppingUnit();
 
     const add = el('button', '+ Ajouter aux courses');
     add.type = 'submit';
@@ -193,13 +314,14 @@ function renderCourses() {
         e.preventDefault();
 
         if (!name.value.trim() ||
-            !unit.value.trim() ||
+            !unit.value ||
+            !Number.isFinite(Number(quantity.value)) ||
             Number(quantity.value) <= 0) return;
 
         await addShopping(
             name.value.trim(),
             Number(quantity.value),
-            unit.value.trim()
+            unit.value
         );
     };
 
@@ -225,17 +347,22 @@ function renderCourses() {
             () => toggleShopping(x)
         );
 
+        const edit = btn('Modifier', () => editShopping(x));
         const remove = btn('Supprimer', () => deleteShopping(x));
 
         check.disabled = shoppingBusy;
+        edit.disabled = shoppingBusy;
         remove.disabled = shoppingBusy;
+
+        const actions = el('div', '', 'stock-actions');
+
+        actions.append(check, edit, remove);
 
         p.append(
             title,
             el('p', x.quantity + ' ' + x.unit),
             el('p', x.checked ? 'Acheté' : 'À acheter'),
-            check,
-            remove
+            actions
         );
 
         content.append(p);
