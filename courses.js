@@ -66,7 +66,6 @@ async function loadShopping() {
             .order('created_at');
 
         if (error) throw error;
-
         if (epoch !== stockEpoch ||
             request !== shoppingRequest) return;
 
@@ -134,7 +133,7 @@ function addShopping(name, quantity, unit) {
 }
 
 function toggleShopping(x) {
-    changeShopping(() =>
+    return changeShopping(() =>
         client.from('shopping_items')
             .update({ checked: !x.checked })
             .eq('id', x.id)
@@ -147,7 +146,7 @@ function toggleShopping(x) {
 function deleteShopping(x) {
     if (!confirm('Supprimer ' + x.name + ' ?')) return;
 
-    changeShopping(() =>
+    return changeShopping(() =>
         client.from('shopping_items')
             .delete()
             .eq('id', x.id)
@@ -156,7 +155,7 @@ function deleteShopping(x) {
     );
 }
 
-function editShopping(x) {
+function shoppingDialog(x = null) {
     if (shoppingBusy || !stockHome) return;
 
     const dialog = document.createElement('dialog');
@@ -165,7 +164,8 @@ function editShopping(x) {
     dialog.append(form);
 
     const name = document.createElement('input');
-    name.value = x.name;
+    name.value = x?.name || '';
+    name.placeholder = 'Nom du produit';
     name.required = true;
     name.maxLength = 150;
     name.setAttribute('aria-label', 'Produit');
@@ -174,13 +174,17 @@ function editShopping(x) {
     quantity.type = 'number';
     quantity.min = '0.001';
     quantity.step = 'any';
-    quantity.value = x.quantity;
+    quantity.value = x?.quantity ?? 1;
     quantity.required = true;
     quantity.setAttribute('aria-label', 'Quantité');
 
-    const unit = createShoppingUnit(x.unit);
+    const unit = createShoppingUnit(x?.unit || 'pièce');
 
-    const save = el('button', 'Enregistrer');
+    const save = el(
+        'button',
+        x ? 'Enregistrer' : 'Ajouter aux courses'
+    );
+
     save.type = 'submit';
 
     const cancel = el('button', 'Annuler');
@@ -188,7 +192,7 @@ function editShopping(x) {
     cancel.onclick = () => dialog.close();
 
     form.append(
-        el('h2', 'Modifier le produit'),
+        el('h2', x ? 'Modifier le produit' : 'Ajouter un produit'),
         el('label', 'Produit'),
         name,
         el('label', 'Quantité'),
@@ -215,59 +219,147 @@ function editShopping(x) {
 
         dialog.close();
 
-        await changeShopping(() =>
-            client.from('shopping_items')
-                .update({
-                    name: newName,
-                    quantity: newQuantity,
-                    unit: newUnit
-                })
-                .eq('id', x.id)
-                .eq('household_id', stockHome)
-                .eq('name', x.name)
-                .eq('quantity', x.quantity)
-                .eq('unit', x.unit)
-                .select('id')
-        );
+        if (x) {
+            await changeShopping(() =>
+                client.from('shopping_items')
+                    .update({
+                        name: newName,
+                        quantity: newQuantity,
+                        unit: newUnit
+                    })
+                    .eq('id', x.id)
+                    .eq('household_id', stockHome)
+                    .eq('name', x.name)
+                    .eq('quantity', x.quantity)
+                    .eq('unit', x.unit)
+                    .select('id')
+            );
+        } else {
+            await addShopping(
+                newName,
+                newQuantity,
+                newUnit
+            );
+        }
     };
 
     content.append(dialog);
     dialog.showModal();
 }
 
+function editShopping(x) {
+    shoppingDialog(x);
+}
+
+function shoppingActions(x) {
+    const menu = document.createElement('details');
+    menu.className = 'shopping-menu';
+
+    const summary = el('summary', '⋮');
+    summary.setAttribute('aria-label', 'Actions pour ' + x.name);
+
+    const actions = el('div', '', 'shopping-menu-actions');
+
+    const edit = btn('Modifier', () => {
+        menu.open = false;
+        editShopping(x);
+    });
+
+    const remove = btn('Supprimer', () => {
+        menu.open = false;
+        deleteShopping(x);
+    });
+
+    edit.disabled = shoppingBusy;
+    remove.disabled = shoppingBusy;
+
+    actions.append(edit, remove);
+    menu.append(summary, actions);
+
+    return menu;
+}
+
 function renderCourses() {
-    content.append(
-        el('h1', 'Mes courses'),
+    const lowStocks = getLowStocks();
+
+    const manualRows = shoppingHome === stockHome
+        ? shoppingRows : [];
+
+    const pending = manualRows.filter(x => !x.checked);
+    const purchased = manualRows.filter(x => x.checked);
+
+    const toolbar = el('div', '', 'shopping-toolbar');
+
+    const add = btn('+ Ajouter un produit', () => shoppingDialog());
+    add.disabled = shoppingBusy;
+
+    toolbar.append(
+        add,
         btn('Actualiser', async () => {
             await loadStocks();
             await loadShopping();
-        }),
-        el('h2', 'Courses automatiques')
+        })
     );
+
+    content.append(
+        el('h1', 'Mes courses'),
+        toolbar
+    );
+
+    if (!stockError && !shoppingError && shoppingHome === stockHome) {
+        content.append(
+            el(
+                'p',
+                (lowStocks.length + pending.length) +
+                ' produit(s) à acheter · ' +
+                purchased.length +
+                ' acheté(s)',
+                'shopping-counter'
+            )
+        );
+    }
+
+    content.append(el('h2', 'Courses automatiques'));
 
     if (stockError) {
         content.append(el('p', stockError, 'warning'));
     } else {
-        const rows = getLowStocks();
+        const automaticList = el('section', '', 'panel shopping-list');
 
-        if (!rows.length) {
-            content.append(panel('Tout est bon !', [
-                'Aucun produit permanent à racheter.'
-            ]));
+        if (!lowStocks.length) {
+            automaticList.append(
+                el('p', 'Aucun produit à réapprovisionner.')
+            );
         }
 
-        for (const x of rows) {
-            const p = el('section', '', 'panel');
+        for (const x of lowStocks) {
+            const row = el('div', '', 'shopping-row');
 
-            p.append(
-                el('h2', x.name),
-                el('p', 'Stock restant : ' + x.quantity + ' ' + x.unit),
-                el('p', 'Seuil minimum : ' + x.minimum_quantity),
-                el('p', 'À réapprovisionner', 'warning')
+            const info = el('div', '', 'shopping-info');
+
+            info.append(
+                el('strong', x.name),
+                el(
+                    'small',
+                    'Minimum : ' + x.minimum_quantity,
+                    'muted'
+                )
             );
 
-            content.append(p);
+            row.append(
+                el('span', '!', 'shopping-alert'),
+                info,
+                el(
+                    'span',
+                    'Reste : ' + x.quantity + ' ' + x.unit,
+                    'shopping-quantity'
+                )
+            );
+
+            automaticList.append(row);
         }
+
+        content.append(automaticList);
     }
 
     content.append(el('h2', 'Courses manuelles'));
@@ -276,95 +368,61 @@ function renderCourses() {
         content.append(el('p', shoppingError, 'warning'));
     }
 
-    const form = document.createElement('form');
-    form.className = 'panel';
-
-    const name = document.createElement('input');
-    name.placeholder = 'Nom du produit';
-    name.required = true;
-    name.maxLength = 150;
-    name.setAttribute('aria-label', 'Nom du produit');
-
-    const quantity = document.createElement('input');
-    quantity.type = 'number';
-    quantity.min = '0.001';
-    quantity.step = 'any';
-    quantity.value = '1';
-    quantity.required = true;
-    quantity.setAttribute('aria-label', 'Quantité');
-
-    const unit = createShoppingUnit();
-
-    const add = el('button', '+ Ajouter aux courses');
-    add.type = 'submit';
-    add.disabled = shoppingBusy;
-
-    form.append(
-        el('h2', 'Ajouter un produit'),
-        el('label', 'Produit'),
-        name,
-        el('label', 'Quantité'),
-        quantity,
-        el('label', 'Unité'),
-        unit,
-        add
-    );
-
-    form.onsubmit = async e => {
-        e.preventDefault();
-
-        if (!name.value.trim() ||
-            !unit.value ||
-            !Number.isFinite(Number(quantity.value)) ||
-            Number(quantity.value) <= 0) return;
-
-        await addShopping(
-            name.value.trim(),
-            Number(quantity.value),
-            unit.value
-        );
-    };
-
-    content.append(form);
-
-    const manualRows = shoppingHome === stockHome
-        ? shoppingRows : [];
+    const manualList = el('section', '', 'panel shopping-list');
 
     if (!manualRows.length) {
-        content.append(el('p', 'Aucun produit ajouté manuellement.'));
+        manualList.append(
+            el('p', 'Aucun produit ajouté manuellement.')
+        );
     }
 
-    for (const x of manualRows) {
-        const p = el('section', '', 'panel');
-        const title = el('h2', x.name);
+    for (const x of [...pending, ...purchased]) {
+        const row = el(
+            'div',
+            '',
+            x.checked
+                ? 'shopping-row shopping-checked'
+                : 'shopping-row'
+        );
+
+        const check = document.createElement('input');
+
+        check.type = 'checkbox';
+        check.checked = x.checked;
+        check.disabled = shoppingBusy;
+        check.className = 'shopping-checkbox';
+
+        check.setAttribute(
+            'aria-label',
+            x.checked
+                ? 'Annuler acheté : ' + x.name
+                : 'Marquer comme acheté : ' + x.name
+        );
+
+        check.onchange = async () => {
+            check.disabled = true;
+            await toggleShopping(x);
+        };
+
+        const title = el('span', x.name, 'shopping-name');
 
         if (x.checked) {
             title.style.textDecoration = 'line-through';
         }
 
-        const check = btn(
-            x.checked ? 'Annuler acheté' : 'Marquer comme acheté',
-            () => toggleShopping(x)
-        );
-
-        const edit = btn('Modifier', () => editShopping(x));
-        const remove = btn('Supprimer', () => deleteShopping(x));
-
-        check.disabled = shoppingBusy;
-        edit.disabled = shoppingBusy;
-        remove.disabled = shoppingBusy;
-
-        const actions = el('div', '', 'stock-actions');
-
-        actions.append(check, edit, remove);
-
-        p.append(
+        row.append(
+            check,
             title,
-            el('p', x.quantity + ' ' + x.unit),
-            el('p', x.checked ? 'Acheté' : 'À acheter'),
-            actions
+            el(
+                'span',
+                x.quantity + ' ' + x.unit,
+                'shopping-quantity'
+            ),
+            shoppingActions(x)
         );
 
-        content.append(p);
+        manualList.append(row);
     }
+
+    content.append(manualList);
 }
