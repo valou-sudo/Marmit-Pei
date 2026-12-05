@@ -1,6 +1,62 @@
+
 'use strict';
 
-let stockRows=[], stockHome=null, stockEpoch=0, stockBusy=false, stockError='', stockFilter='all', stockTimer=null;
+let stockRows=[], stockHome=null, stockEpoch=0,
+    stockBusy=false, stockError='', stockFilter='all',
+    stockTimer=null, stockCategory='all';
+
+const STOCK_CATEGORIES = {
+    frigo: [
+        'Fruits et légumes',
+        'Viandes et volailles',
+        'Poissons et fruits de mer',
+        'Charcuterie',
+        'Produits laitiers',
+        'Fromages',
+        'Œufs',
+        'Sauces et condiments',
+        'Boissons',
+        'Plats préparés et restes'
+    ],
+    placard: [
+        'Riz, pâtes et féculents',
+        'Conserves et bocaux',
+        'Légumineuses',
+        'Farines et pâtisserie',
+        'Huiles et vinaigres',
+        'Épices et condiments',
+        'Petit-déjeuner',
+        'Biscuits et gourmandises',
+        'Boissons',
+        'Produits d’entretien',
+        'Autres produits'
+    ],
+    congelateur: [
+        'Viandes et volailles',
+        'Poissons et fruits de mer',
+        'Fruits et légumes',
+        'Plats préparés',
+        'Pains et viennoiseries',
+        'Glaces et desserts',
+        'Autres surgelés'
+    ]
+};
+
+const STORAGE_LABELS = {
+    frigo: 'Frigo',
+    placard: 'Placards',
+    congelateur: 'Congélateur'
+};
+
+function getStockCategories(storage) {
+    return [...new Set([
+        ...(STOCK_CATEGORIES[storage] || []),
+        ...stockRows
+            .filter(x => x.storage === storage)
+            .map(x => x.category || 'Non classé'),
+        'Non classé'
+    ])];
+}
 
 function resetStocks() {
     stockEpoch++;
@@ -8,6 +64,8 @@ function resetStocks() {
     stockRows = [];
     stockBusy = false;
     stockError = '';
+    stockFilter = 'all';
+    stockCategory = 'all';
 
     shoppingRequest++;
     shoppingRows = [];
@@ -54,7 +112,7 @@ async function loadStocks() {
         if (epoch !== stockEpoch) return;
         if (error) throw error;
 
-        stockRows = data;
+        stockRows = data || [];
         stockError = '';
     } catch(e) {
         if (epoch !== stockEpoch) return;
@@ -170,19 +228,98 @@ function editStock(x) {
     f.append(unitLabel);
     fields.unit = unitSelect;
 
-    field('storage','Rangement','',x?.storage??'placard',[
-        ['frigo','Frigo'],
-        ['placard','Placard'],
-        ['congelateur','Congélateur']
-    ]);
+    const storage = field(
+        'storage',
+        'Rangement',
+        '',
+        x?.storage ?? (stockFilter === 'all' ? 'placard' : stockFilter),
+        [
+            ['frigo','Frigo'],
+            ['placard','Placards'],
+            ['congelateur','Congélateur']
+        ]
+    );
+
+    const category = field(
+        'category',
+        'Catégorie',
+        '',
+        '',
+        []
+    );
+
+    const custom = field(
+        'custom_category',
+        'Nouvelle catégorie',
+        'text',
+        ''
+    );
+
+    custom.maxLength = 80;
+    custom.parentElement.hidden = true;
+
+    function updateCategories(selected) {
+        category.replaceChildren();
+
+        const categories = getStockCategories(storage.value);
+
+        if (selected && !categories.includes(selected)) {
+            categories.push(selected);
+        }
+
+        for (const name of categories) {
+            const option = el('option',name);
+            option.value = name;
+            category.append(option);
+        }
+
+        const add = el('option','+ Nouvelle catégorie');
+        add.value = '__custom__';
+        category.append(add);
+
+        category.value = selected || 'Non classé';
+
+        custom.parentElement.hidden = true;
+        custom.required = false;
+        custom.value = '';
+    }
+
+    updateCategories(
+        x?.category ||
+        (stockCategory !== 'all' &&
+         getStockCategories(storage.value).includes(stockCategory)
+            ? stockCategory
+            : 'Non classé')
+    );
+
+    storage.onchange = () => updateCategories();
+
+    category.onchange = () => {
+        const visible = category.value === '__custom__';
+        custom.parentElement.hidden = !visible;
+        custom.required = visible;
+
+        if (visible) custom.focus();
+    };
 
     field('permanent','Produit permanent','checkbox',x?.permanent);
 
-    const m = field('minimum_quantity','Seuil minimum (facultatif)','number',x?.minimum_quantity);
+    const m = field(
+        'minimum_quantity',
+        'Seuil minimum (facultatif)',
+        'number',
+        x?.minimum_quantity
+    );
+
     m.min = 0;
     m.step = 'any';
 
-    field('expiry_date','Date de péremption (facultative)','date',x?.expiry_date);
+    field(
+        'expiry_date',
+        'Date de péremption (facultative)',
+        'date',
+        x?.expiry_date
+    );
 
     const save = el('button','Enregistrer');
     save.type = 'submit';
@@ -194,17 +331,23 @@ function editStock(x) {
     f.onsubmit = e => {
         e.preventDefault();
 
+        const selectedCategory =
+            category.value === '__custom__'
+                ? custom.value.trim()
+                : category.value;
+
         const v = {
             name:fields.name.value.trim(),
             quantity:Number(q.value),
             unit:fields.unit.value.trim(),
             storage:fields.storage.value,
+            category:selectedCategory,
             permanent:fields.permanent.checked,
             minimum_quantity:m.value===''?null:Number(m.value),
             expiry_date:fields.expiry_date.value||null
         };
 
-        if (!v.name || !v.unit) return;
+        if (!v.name || !v.unit || !v.category) return;
 
         d.close();
 
@@ -225,6 +368,41 @@ function editStock(x) {
     d.showModal();
 }
 
+function renderStockItem(x) {
+    const p = el('section','','panel');
+
+    p.append(
+        el('h2',x.name),
+        el('p',x.quantity+' '+x.unit),
+        el('p',
+            (x.permanent?'Permanent':'Occasionnel')+
+            (x.minimum_quantity!==null
+                ?' · Minimum : '+x.minimum_quantity:'')+
+            (x.expiry_date?' · Date : '+x.expiry_date:''),
+            'muted'
+        )
+    );
+
+    const a = el('div','','stock-actions');
+
+    a.append(
+        btn('−',()=>adjust(x,-1)),
+        btn('+',()=>adjust(x,1)),
+        btn('Modifier',()=>editStock(x)),
+        btn('Supprimer',()=>{
+            if (confirm('Supprimer '+x.name+' ?'))
+                mutate(()=>client.from('stock_items')
+                    .delete()
+                    .eq('id',x.id)
+                    .eq('household_id',stockHome)
+                    .select('id'));
+        })
+    );
+
+    p.append(a);
+    return p;
+}
+
 function renderStocks() {
     content.append(
         el('h1','Mes stocks'),
@@ -240,11 +418,12 @@ function renderStocks() {
     for (const [v,t] of [
         ['all','Tous'],
         ['frigo','Frigo'],
-        ['placard','Placard'],
+        ['placard','Placards'],
         ['congelateur','Congélateur']
     ]) {
         const b = btn(t,()=>{
             stockFilter = v;
+            stockCategory = 'all';
             render();
         });
 
@@ -254,44 +433,75 @@ function renderStocks() {
 
     content.append(filters);
 
-    const rows = stockRows.filter(x=>
-        stockFilter==='all'||x.storage===stockFilter
+    const categories = stockFilter === 'all'
+        ? [...new Set(
+            Object.keys(STOCK_CATEGORIES)
+                .flatMap(getStockCategories)
+          )]
+        : getStockCategories(stockFilter);
+
+    if (stockCategory !== 'all' &&
+        !categories.includes(stockCategory)) {
+        stockCategory = 'all';
+    }
+
+    const categoryLabel = el('label','Filtrer par catégorie');
+    const categorySelect = document.createElement('select');
+
+    const all = el('option','Toutes les catégories');
+    all.value = 'all';
+    categorySelect.append(all);
+
+    for (const name of categories) {
+        const option = el('option',name);
+        option.value = name;
+        categorySelect.append(option);
+    }
+
+    categorySelect.value = stockCategory;
+
+    categorySelect.onchange = () => {
+        stockCategory = categorySelect.value;
+        render();
+    };
+
+    categoryLabel.append(categorySelect);
+    content.append(categoryLabel);
+
+    const rows = stockRows.filter(x =>
+        (stockFilter === 'all' || x.storage === stockFilter) &&
+        (stockCategory === 'all' ||
+         (x.category || 'Non classé') === stockCategory)
     );
 
-    if (!rows.length)
-        content.append(el('p','Aucun produit dans ce rangement.'));
+    if (!rows.length) {
+        content.append(el('p','Aucun produit dans cette sélection.'));
+        return;
+    }
 
-    for (const x of rows) {
-        const p = el('section','','panel');
+    for (const storage of ['frigo','placard','congelateur']) {
+        const storageRows = rows.filter(x => x.storage === storage);
 
-        p.append(
-            el('h2',x.name),
-            el('p',x.quantity+' '+x.unit+' · '+x.storage),
-            el('p',
-                (x.permanent?'Permanent':'Occasionnel')+
-                (x.minimum_quantity!==null?' · Minimum : '+x.minimum_quantity:'')+
-                (x.expiry_date?' · Date : '+x.expiry_date:''),
-                'muted'
-            )
-        );
+        if (!storageRows.length) continue;
 
-        const a = el('div','','stock-actions');
+        content.append(el('h2',STORAGE_LABELS[storage]));
 
-        a.append(
-            btn('−',()=>adjust(x,-1)),
-            btn('+',()=>adjust(x,1)),
-            btn('Modifier',()=>editStock(x)),
-            btn('Supprimer',()=>{
-                if (confirm('Supprimer '+x.name+' ?'))
-                    mutate(()=>client.from('stock_items')
-                        .delete()
-                        .eq('id',x.id)
-                        .eq('household_id',stockHome)
-                        .select('id'));
-            })
-        );
+        const groups = [...new Set(
+            storageRows.map(x => x.category || 'Non classé')
+        )].sort((a,b) => a.localeCompare(b,'fr'));
 
-        p.append(a);
-        content.append(p);
+        for (const category of groups) {
+            const items = storageRows.filter(
+                x => (x.category || 'Non classé') === category
+            );
+
+            content.append(
+                el('h3',category+' ('+items.length+')')
+            );
+
+            for (const x of items) {
+                content.append(renderStockItem(x));
+            }
+        }
     }
 }
