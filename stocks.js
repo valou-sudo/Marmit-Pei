@@ -11,9 +11,7 @@ const STOCK_CATEGORIES = {
         'Viandes et volailles',
         'Poissons et fruits de mer',
         'Charcuterie',
-        'Produits laitiers',
-        'Fromages',
-        'Œufs',
+        'BOF et produits laitiers',
         'Sauces et condiments',
         'Boissons',
         'Plats préparés et restes'
@@ -48,12 +46,35 @@ const STORAGE_LABELS = {
     congelateur: 'Congélateur'
 };
 
+function normalizeStockCategory(category, storage) {
+    if (
+        storage === 'frigo' &&
+        ['Œufs', 'Fromages', 'Produits laitiers', 'BOF']
+            .includes(category)
+    ) {
+        return 'BOF et produits laitiers';
+    }
+
+    return category || 'Non classé';
+}
+
+function normalizeProductName(value) {
+    return String(value || '')
+        .toLowerCase()
+        .replace(/œ/g,'oe')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g,'')
+        .trim();
+}
+
 function getStockCategories(storage) {
     return [...new Set([
         ...(STOCK_CATEGORIES[storage] || []),
         ...stockRows
             .filter(x => x.storage === storage)
-            .map(x => x.category || 'Non classé'),
+            .map(x => normalizeStockCategory(
+                x.category, x.storage
+            )),
         'Non classé'
     ])];
 }
@@ -100,6 +121,7 @@ function startStocks(id) {
 
 async function loadStocks() {
     const epoch = stockEpoch, id = stockHome;
+
     if (!id || stockBusy) return;
 
     try {
@@ -114,14 +136,17 @@ async function loadStocks() {
 
         stockRows = data || [];
         stockError = '';
+
     } catch(e) {
         if (epoch !== stockEpoch) return;
+
         stockError = 'Stocks indisponibles. Réessayez.';
     }
 
     if (
         epoch === stockEpoch &&
-        !content.querySelector('form')?.contains(document.activeElement) &&
+        !content.querySelector('form')
+            ?.contains(document.activeElement) &&
         document.activeElement !== search &&
         !content.querySelector('dialog[open]')
     ) render();
@@ -129,9 +154,11 @@ async function loadStocks() {
 
 function btn(label,fn) {
     const b = el('button',label);
+
     b.type = 'button';
     b.onclick = fn;
     b.disabled = stockBusy;
+
     return b;
 }
 
@@ -139,6 +166,7 @@ async function mutate(fn) {
     if (stockBusy || !stockHome) return;
 
     const epoch = stockEpoch;
+
     stockBusy = true;
 
     try {
@@ -149,13 +177,19 @@ async function mutate(fn) {
         if (!data?.length) throw Error('Conflit');
 
         stockError = '';
+
     } catch(e) {
-        if (epoch === stockEpoch)
-            stockError = 'Modification non confirmée. Vérifiez le stock et réessayez.';
+        if (epoch === stockEpoch) {
+            stockError =
+                'Modification non confirmée. Vérifiez le stock et réessayez.';
+        }
+
     } finally {
         if (epoch === stockEpoch) {
             stockBusy = false;
+
             const msg = stockError;
+
             await loadStocks();
 
             if (msg) {
@@ -167,7 +201,10 @@ async function mutate(fn) {
 }
 
 function adjust(x,delta) {
-    const next = Math.max(0,Number(x.quantity)+delta);
+    const next = Math.max(
+        0,
+        Number(x.quantity) + delta
+    );
 
     mutate(() => client.from('stock_items')
         .update({quantity:next})
@@ -182,13 +219,20 @@ function editStock(x) {
     const f = document.createElement('form');
 
     d.append(f);
-    f.append(el('h2',x?'Modifier le produit':'Ajouter un produit'));
+
+    f.append(el(
+        'h2',
+        x ? 'Modifier le produit' : 'Ajouter un produit'
+    ));
 
     const fields = {};
 
     function field(key,label,type,value,opts) {
         const l = el('label',label);
-        const a = document.createElement(opts?'select':'input');
+
+        const a = document.createElement(
+            opts ? 'select' : 'input'
+        );
 
         a.name = key;
 
@@ -202,37 +246,95 @@ function editStock(x) {
             a.type = type;
         }
 
-        if (type === 'checkbox') a.checked = !!value;
-        else a.value = value ?? '';
+        if (type === 'checkbox') {
+            a.checked = !!value;
+        } else {
+            a.value = value ?? '';
+        }
 
         l.append(a);
         f.append(l);
+
         fields[key] = a;
 
         return a;
     }
 
-    field('name','Produit','text',x?.name).required = true;
-    fields.name.maxLength = 150;
+    const name = field(
+        'name',
+        'Produit',
+        'text',
+        x?.name
+    );
 
-    const q = field('quantity','Quantité','number',x?.quantity??1);
+    name.required = true;
+    name.maxLength = 150;
+
+    name.placeholder =
+        'Ex. œufs, riz, chouchou…';
+
+    const suggestions = el('div','','stock-actions');
+
+    if (!x) {
+        f.append(suggestions);
+    }
+
+    const q = field(
+        'quantity',
+        'Quantité',
+        'number',
+        x?.quantity ?? 1
+    );
+
     q.min = 0;
     q.step = 'any';
     q.required = true;
 
     const unitLabel = el('label','Unité');
-    const unitSelect = createShoppingUnit(x?.unit || 'pièce');
+
+    const unitSelect = createShoppingUnit(
+        x?.unit || 'pièce'
+    );
 
     unitSelect.name = 'unit';
+
     unitLabel.append(unitSelect);
     f.append(unitLabel);
+
     fields.unit = unitSelect;
+
+    function setUnit(value) {
+        const options = Array.from(unitSelect.options);
+
+        const existing = options.find(o =>
+            o.value.toLowerCase() ===
+            value.toLowerCase()
+        );
+
+        if (existing) {
+            unitSelect.value = existing.value;
+        } else {
+            const option = el('option',value);
+
+            option.value = value;
+
+            unitSelect.append(option);
+            unitSelect.value = value;
+        }
+    }
+
+    if (x?.unit) {
+        setUnit(x.unit);
+    }
 
     const storage = field(
         'storage',
         'Rangement',
         '',
-        x?.storage ?? (stockFilter === 'all' ? 'placard' : stockFilter),
+        x?.storage ??
+        (stockFilter === 'all'
+            ? 'placard'
+            : stockFilter),
         [
             ['frigo','Frigo'],
             ['placard','Placards'],
@@ -261,23 +363,35 @@ function editStock(x) {
     function updateCategories(selected) {
         category.replaceChildren();
 
-        const categories = getStockCategories(storage.value);
+        const categories =
+            getStockCategories(storage.value);
 
-        if (selected && !categories.includes(selected)) {
+        selected = normalizeStockCategory(
+            selected,
+            storage.value
+        );
+
+        if (!categories.includes(selected)) {
             categories.push(selected);
         }
 
         for (const name of categories) {
             const option = el('option',name);
+
             option.value = name;
+
             category.append(option);
         }
 
-        const add = el('option','+ Nouvelle catégorie');
-        add.value = '__custom__';
-        category.append(add);
+        const add = el(
+            'option',
+            '+ Nouvelle catégorie'
+        );
 
-        category.value = selected || 'Non classé';
+        add.value = '__custom__';
+
+        category.append(add);
+        category.value = selected;
 
         custom.parentElement.hidden = true;
         custom.required = false;
@@ -286,23 +400,101 @@ function editStock(x) {
 
     updateCategories(
         x?.category ||
-        (stockCategory !== 'all' &&
-         getStockCategories(storage.value).includes(stockCategory)
-            ? stockCategory
-            : 'Non classé')
+        (
+            stockCategory !== 'all' &&
+            getStockCategories(storage.value)
+                .includes(stockCategory)
+                ? stockCategory
+                : 'Non classé'
+        )
     );
 
-    storage.onchange = () => updateCategories();
+    storage.onchange = () => {
+        updateCategories('Non classé');
+    };
 
     category.onchange = () => {
-        const visible = category.value === '__custom__';
+        const visible =
+            category.value === '__custom__';
+
         custom.parentElement.hidden = !visible;
         custom.required = visible;
 
         if (visible) custom.focus();
     };
 
-    field('permanent','Produit permanent','checkbox',x?.permanent);
+    function applyCatalogueProduct(product) {
+        const [
+            productName,
+            productStorage,
+            productCategory,
+            productUnit
+        ] = product;
+
+        name.value = productName;
+        storage.value = productStorage;
+
+        updateCategories(productCategory);
+        setUnit(productUnit);
+
+        suggestions.replaceChildren();
+
+        q.focus();
+    }
+
+    function showCatalogueSuggestions() {
+        suggestions.replaceChildren();
+
+        const query = normalizeProductName(name.value);
+
+        if (!query) return;
+
+        if (typeof PRODUCT_CATALOGUE === 'undefined') {
+            return;
+        }
+
+        const matches = PRODUCT_CATALOGUE
+            .filter(product =>
+                normalizeProductName(product[0])
+                    .includes(query)
+            )
+            .slice(0,8);
+
+        if (!matches.length) {
+            suggestions.append(
+                el(
+                    'p',
+                    'Produit personnalisé : complétez les informations.',
+                    'muted'
+                )
+            );
+
+            return;
+        }
+
+        for (const product of matches) {
+            suggestions.append(
+                btn(
+                    product[0],
+                    () => applyCatalogueProduct(product)
+                )
+            );
+        }
+    }
+
+    if (!x) {
+        name.addEventListener(
+            'input',
+            showCatalogueSuggestions
+        );
+    }
+
+    field(
+        'permanent',
+        'Produit permanent',
+        'checkbox',
+        x?.permanent
+    );
 
     const m = field(
         'minimum_quantity',
@@ -322,11 +514,18 @@ function editStock(x) {
     );
 
     const save = el('button','Enregistrer');
+
     save.type = 'submit';
 
-    f.append(save,btn('Annuler',()=>d.close()));
+    f.append(
+        save,
+        btn('Annuler',()=>d.close())
+    );
 
-    d.addEventListener('close',()=>d.remove());
+    d.addEventListener(
+        'close',
+        ()=>d.remove()
+    );
 
     f.onsubmit = e => {
         e.preventDefault();
@@ -341,13 +540,24 @@ function editStock(x) {
             quantity:Number(q.value),
             unit:fields.unit.value.trim(),
             storage:fields.storage.value,
-            category:selectedCategory,
+            category:normalizeStockCategory(
+                selectedCategory,
+                fields.storage.value
+            ),
             permanent:fields.permanent.checked,
-            minimum_quantity:m.value===''?null:Number(m.value),
-            expiry_date:fields.expiry_date.value||null
+            minimum_quantity:
+                m.value === ''
+                    ? null
+                    : Number(m.value),
+            expiry_date:
+                fields.expiry_date.value || null
         };
 
-        if (!v.name || !v.unit || !v.category) return;
+        if (
+            !v.name ||
+            !v.unit ||
+            !selectedCategory
+        ) return;
 
         d.close();
 
@@ -358,13 +568,18 @@ function editStock(x) {
                 .eq('household_id',stockHome)
                 .eq('quantity',x.quantity)
                 .select('id')
+
             : client.from('stock_items')
-                .insert({...v,household_id:stockHome})
+                .insert({
+                    ...v,
+                    household_id:stockHome
+                })
                 .select('id')
         );
     };
 
     content.append(d);
+
     d.showModal();
 }
 
@@ -373,12 +588,23 @@ function renderStockItem(x) {
 
     p.append(
         el('h2',x.name),
+
         el('p',x.quantity+' '+x.unit),
-        el('p',
-            (x.permanent?'Permanent':'Occasionnel')+
-            (x.minimum_quantity!==null
-                ?' · Minimum : '+x.minimum_quantity:'')+
-            (x.expiry_date?' · Date : '+x.expiry_date:''),
+
+        el(
+            'p',
+            (x.permanent
+                ? 'Permanent'
+                : 'Occasionnel') +
+
+            (x.minimum_quantity !== null
+                ? ' · Minimum : '+x.minimum_quantity
+                : '') +
+
+            (x.expiry_date
+                ? ' · Date : '+x.expiry_date
+                : ''),
+
             'muted'
         )
     );
@@ -387,33 +613,50 @@ function renderStockItem(x) {
 
     a.append(
         btn('−',()=>adjust(x,-1)),
+
         btn('+',()=>adjust(x,1)),
+
         btn('Modifier',()=>editStock(x)),
+
         btn('Supprimer',()=>{
-            if (confirm('Supprimer '+x.name+' ?'))
+            if (confirm('Supprimer '+x.name+' ?')) {
                 mutate(()=>client.from('stock_items')
                     .delete()
                     .eq('id',x.id)
                     .eq('household_id',stockHome)
                     .select('id'));
+            }
         })
     );
 
     p.append(a);
+
     return p;
 }
 
 function renderStocks() {
     content.append(
         el('h1','Mes stocks'),
-        btn('+ Ajouter un produit',()=>editStock()),
+
+        btn(
+            '+ Ajouter un produit',
+            ()=>editStock()
+        ),
+
         btn('Actualiser',loadStocks)
     );
 
-    if (stockError)
-        content.append(el('p',stockError,'warning'));
+    if (stockError) {
+        content.append(
+            el('p',stockError,'warning')
+        );
+    }
 
-    const filters = el('div','','stock-actions');
+    const filters = el(
+        'div',
+        '',
+        'stock-actions'
+    );
 
     for (const [v,t] of [
         ['all','Tous'],
@@ -427,34 +670,54 @@ function renderStocks() {
             render();
         });
 
-        b.setAttribute('aria-pressed',String(stockFilter===v));
+        b.setAttribute(
+            'aria-pressed',
+            String(stockFilter === v)
+        );
+
         filters.append(b);
     }
 
     content.append(filters);
 
     const categories = stockFilter === 'all'
+
         ? [...new Set(
             Object.keys(STOCK_CATEGORIES)
                 .flatMap(getStockCategories)
           )]
+
         : getStockCategories(stockFilter);
 
-    if (stockCategory !== 'all' &&
-        !categories.includes(stockCategory)) {
+    if (
+        stockCategory !== 'all' &&
+        !categories.includes(stockCategory)
+    ) {
         stockCategory = 'all';
     }
 
-    const categoryLabel = el('label','Filtrer par catégorie');
-    const categorySelect = document.createElement('select');
+    const categoryLabel = el(
+        'label',
+        'Filtrer par catégorie'
+    );
 
-    const all = el('option','Toutes les catégories');
+    const categorySelect =
+        document.createElement('select');
+
+    const all = el(
+        'option',
+        'Toutes les catégories'
+    );
+
     all.value = 'all';
+
     categorySelect.append(all);
 
     for (const name of categories) {
         const option = el('option',name);
+
         option.value = name;
+
         categorySelect.append(option);
     }
 
@@ -469,38 +732,77 @@ function renderStocks() {
     content.append(categoryLabel);
 
     const rows = stockRows.filter(x =>
-        (stockFilter === 'all' || x.storage === stockFilter) &&
-        (stockCategory === 'all' ||
-         (x.category || 'Non classé') === stockCategory)
+
+        (
+            stockFilter === 'all' ||
+            x.storage === stockFilter
+        ) &&
+
+        (
+            stockCategory === 'all' ||
+            normalizeStockCategory(
+                x.category,
+                x.storage
+            ) === stockCategory
+        )
     );
 
     if (!rows.length) {
-        content.append(el('p','Aucun produit dans cette sélection.'));
+        content.append(
+            el(
+                'p',
+                'Aucun produit dans cette sélection.'
+            )
+        );
+
         return;
     }
 
-    for (const storage of ['frigo','placard','congelateur']) {
-        const storageRows = rows.filter(x => x.storage === storage);
+    for (const storage of [
+        'frigo',
+        'placard',
+        'congelateur'
+    ]) {
+        const storageRows = rows.filter(
+            x => x.storage === storage
+        );
 
         if (!storageRows.length) continue;
 
-        content.append(el('h2',STORAGE_LABELS[storage]));
+        content.append(
+            el('h2',STORAGE_LABELS[storage])
+        );
 
         const groups = [...new Set(
-            storageRows.map(x => x.category || 'Non classé')
-        )].sort((a,b) => a.localeCompare(b,'fr'));
+            storageRows.map(x =>
+                normalizeStockCategory(
+                    x.category,
+                    x.storage
+                )
+            )
+        )].sort(
+            (a,b)=>a.localeCompare(b,'fr')
+        );
 
         for (const category of groups) {
             const items = storageRows.filter(
-                x => (x.category || 'Non classé') === category
+                x => normalizeStockCategory(
+                    x.category,
+                    x.storage
+                ) === category
             );
 
             content.append(
-                el('h3',category+' ('+items.length+')')
+                el(
+                    'h3',
+                    category+' ('+items.length+')'
+                )
             );
 
             for (const x of items) {
-                content.append(renderStockItem(x));
+                content.append(
+                    renderStockItem(x)
+                );
             }
         }
     }
