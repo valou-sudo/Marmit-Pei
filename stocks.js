@@ -1,4 +1,3 @@
-
 'use strict';
 
 let stockRows=[], stockHome=null, stockEpoch=0,
@@ -506,6 +505,165 @@ function editStock(x) {
     m.min = 0;
     m.step = 'any';
 
+    // CONDITIONNEMENT D'ACHAT
+
+    f.append(el('h3','Habitudes d’achat'));
+
+    f.append(el(
+        'p',
+        'Indiquez le conditionnement que vous achetez habituellement.',
+        'muted'
+    ));
+
+    const purchaseUnits = [
+        ['','Non renseigné'],
+        ['pièce','Pièce'],
+        ['plaquette','Plaquette'],
+        ['paquet','Paquet'],
+        ['sac','Sac'],
+        ['boîte','Boîte'],
+        ['bouteille','Bouteille'],
+        ['brique','Brique'],
+        ['sachet','Sachet'],
+        ['barquette','Barquette'],
+        ['bocal','Bocal'],
+        ['pot','Pot'],
+        ['tube','Tube'],
+        ['tablette','Tablette'],
+        ['rouleau','Rouleau'],
+        ['lot','Lot'],
+        ['pack','Pack'],
+        ['douzaine','Douzaine'],
+        ['botte','Botte'],
+        ['filet','Filet'],
+        ['kg','Kilogramme'],
+        ['L','Litre']
+    ];
+
+    if (
+        x?.purchase_unit &&
+        !purchaseUnits.some(
+            item => item[0] === x.purchase_unit
+        )
+    ) {
+        purchaseUnits.push([
+            x.purchase_unit,
+            x.purchase_unit
+        ]);
+    }
+
+    purchaseUnits.push([
+        '__custom__',
+        '+ Autre conditionnement'
+    ]);
+
+    const purchaseUnit = field(
+        'purchase_unit',
+        'Conditionnement d’achat (facultatif)',
+        '',
+        x?.purchase_unit || '',
+        purchaseUnits
+    );
+
+    const customPurchaseUnit = field(
+        'custom_purchase_unit',
+        'Autre conditionnement',
+        'text',
+        ''
+    );
+
+    customPurchaseUnit.maxLength = 50;
+    customPurchaseUnit.placeholder =
+        'Ex. carton, cagette…';
+
+    customPurchaseUnit.parentElement.hidden = true;
+
+    const purchaseQuantity = field(
+        'purchase_quantity',
+        'Quantité par conditionnement',
+        'number',
+        x?.purchase_quantity
+    );
+
+    purchaseQuantity.step = 'any';
+    purchaseQuantity.min = 0;
+
+    const purchaseHelp = el(
+        'p',
+        '',
+        'muted'
+    );
+
+    f.append(purchaseHelp);
+
+    function updatePurchaseHelp() {
+        const unit = unitSelect.value || 'pièce';
+
+        purchaseHelp.textContent =
+            'Quantité contenue dans un conditionnement, ' +
+            'exprimée en unité de stock : ' + unit + '.';
+    }
+
+    function updatePurchaseFields() {
+        const enabled = purchaseUnit.value !== '';
+
+        const customEnabled =
+            purchaseUnit.value === '__custom__';
+
+        customPurchaseUnit.parentElement.hidden =
+            !customEnabled;
+
+        customPurchaseUnit.required = customEnabled;
+
+        purchaseQuantity.parentElement.hidden =
+            !enabled;
+
+        purchaseQuantity.required = enabled;
+
+        purchaseHelp.hidden = !enabled;
+
+        if (!enabled) {
+            purchaseQuantity.value = '';
+        }
+
+        if (!customEnabled) {
+            customPurchaseUnit.value = '';
+        }
+
+        purchaseQuantity.setCustomValidity('');
+
+        updatePurchaseHelp();
+    }
+
+    purchaseUnit.addEventListener(
+        'change',
+        updatePurchaseFields
+    );
+
+    unitSelect.addEventListener(
+        'change',
+        updatePurchaseHelp
+    );
+
+    purchaseQuantity.addEventListener(
+        'input',
+        () => purchaseQuantity.setCustomValidity('')
+    );
+
+    name.addEventListener(
+        'input',
+        updatePurchaseHelp
+    );
+
+    suggestions.addEventListener(
+        'click',
+        updatePurchaseHelp
+    );
+
+    updatePurchaseFields();
+
+    // DATE DE PEREMPTION
+
     field(
         'expiry_date',
         'Date de péremption (facultative)',
@@ -535,6 +693,39 @@ function editStock(x) {
                 ? custom.value.trim()
                 : category.value;
 
+        const selectedPurchaseUnit =
+            purchaseUnit.value === '__custom__'
+                ? customPurchaseUnit.value.trim()
+                : purchaseUnit.value;
+
+        const selectedPurchaseQuantity =
+            selectedPurchaseUnit
+                ? Number(purchaseQuantity.value)
+                : null;
+
+        if (
+            purchaseUnit.value === '__custom__' &&
+            !selectedPurchaseUnit
+        ) {
+            customPurchaseUnit.focus();
+            return;
+        }
+
+        if (
+            selectedPurchaseUnit &&
+            (
+                !Number.isFinite(selectedPurchaseQuantity) ||
+                selectedPurchaseQuantity <= 0
+            )
+        ) {
+            purchaseQuantity.setCustomValidity(
+                'La quantité doit être supérieure à zéro.'
+            );
+
+            purchaseQuantity.reportValidity();
+            return;
+        }
+
         const v = {
             name:fields.name.value.trim(),
             quantity:Number(q.value),
@@ -549,6 +740,10 @@ function editStock(x) {
                 m.value === ''
                     ? null
                     : Number(m.value),
+            purchase_unit:
+                selectedPurchaseUnit || null,
+            purchase_quantity:
+                selectedPurchaseQuantity,
             expiry_date:
                 fields.expiry_date.value || null
         };
@@ -608,6 +803,25 @@ function renderStockItem(x) {
             'muted'
         )
     );
+
+    if (
+        x.purchase_unit &&
+        Number(x.purchase_quantity) > 0
+    ) {
+        p.append(
+            el(
+                'p',
+                'Achat habituel : 1 ' +
+                x.purchase_unit +
+                ' (' +
+                x.purchase_quantity +
+                ' ' +
+                x.unit +
+                ')',
+                'muted'
+            )
+        );
+    }
 
     const a = el('div','','stock-actions');
 
