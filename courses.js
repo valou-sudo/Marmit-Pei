@@ -1,4 +1,3 @@
-
 'use strict';
 
 const shoppingUnits = [
@@ -14,7 +13,18 @@ const shoppingUnits = [
     'sachet',
     'botte',
     'barquette',
-    'douzaine'
+    'douzaine',
+    'plaquette',
+    'sac',
+    'brique',
+    'bocal',
+    'pot',
+    'tube',
+    'tablette',
+    'rouleau',
+    'lot',
+    'pack',
+    'filet'
 ];
 
 function createShoppingUnit(value = 'pièce') {
@@ -46,6 +56,103 @@ function getLowStocks() {
     );
 }
 
+function formatShoppingNumber(value) {
+    return Number(value).toLocaleString('fr-FR', {
+        maximumFractionDigits: 9
+    });
+}
+
+function pluralShoppingUnit(unit, quantity) {
+    if (Number(quantity) <= 1) return unit;
+
+    const plurals = {
+        'pièce': 'pièces',
+        'paquet': 'paquets',
+        'boîte': 'boîtes',
+        'bouteille': 'bouteilles',
+        'sachet': 'sachets',
+        'botte': 'bottes',
+        'barquette': 'barquettes',
+        'douzaine': 'douzaines',
+        'plaquette': 'plaquettes',
+        'sac': 'sacs',
+        'brique': 'briques',
+        'bocal': 'bocaux',
+        'pot': 'pots',
+        'tube': 'tubes',
+        'tablette': 'tablettes',
+        'rouleau': 'rouleaux',
+        'lot': 'lots',
+        'pack': 'packs',
+        'filet': 'filets',
+        'carton': 'cartons',
+        'cagette': 'cagettes'
+    };
+
+    return plurals[unit] || unit;
+}
+
+function formatShoppingQuantity(quantity, unit) {
+    return formatShoppingNumber(quantity) +
+        ' ' +
+        pluralShoppingUnit(unit, quantity);
+}
+
+function getAutomaticPurchase(x) {
+    const current = Number(x.quantity);
+    const minimum = Number(x.minimum_quantity);
+
+    const missing = Math.max(
+        0,
+        Number((minimum - current).toFixed(9))
+    );
+
+    const packageQuantity = Number(x.purchase_quantity);
+    const packageUnit = String(x.purchase_unit || '').trim();
+
+    if (
+        packageUnit &&
+        Number.isFinite(packageQuantity) &&
+        packageQuantity > 0
+    ) {
+        const ratio = Number(
+            (missing / packageQuantity).toFixed(9)
+        );
+
+        const packageCount = Math.max(
+            1,
+            Math.ceil(ratio)
+        );
+
+        let label = formatShoppingQuantity(
+            packageCount,
+            packageUnit
+        );
+
+        if (x.unit === 'pièce') {
+            label += ' de ' +
+                formatShoppingNumber(packageQuantity);
+        } else {
+            label += ' de ' +
+                formatShoppingQuantity(
+                    packageQuantity,
+                    x.unit
+                );
+        }
+
+        return label;
+    }
+
+    if (missing > 0) {
+        return formatShoppingQuantity(
+            missing,
+            x.unit
+        );
+    }
+
+    return 'À prévoir';
+}
+
 let shoppingRows = [];
 let shoppingHome = null;
 let shoppingBusy = false;
@@ -67,23 +174,29 @@ async function loadShopping() {
             .order('created_at');
 
         if (error) throw error;
-        if (epoch !== stockEpoch ||
-            request !== shoppingRequest) return;
+
+        if (
+            epoch !== stockEpoch ||
+            request !== shoppingRequest
+        ) return;
 
         shoppingRows = data || [];
         shoppingHome = id;
         shoppingError = '';
 
     } catch (e) {
-        if (epoch !== stockEpoch ||
-            request !== shoppingRequest) return;
+        if (
+            epoch !== stockEpoch ||
+            request !== shoppingRequest
+        ) return;
 
         shoppingError = 'Courses indisponibles.';
     }
 
     if (
         active === 'courses' &&
-        !content.querySelector('form')?.contains(document.activeElement) &&
+        !content.querySelector('form')
+            ?.contains(document.activeElement) &&
         !content.querySelector('dialog[open]')
     ) {
         render();
@@ -100,7 +213,10 @@ async function changeShopping(action) {
         const { data, error } = await action();
 
         if (error) throw error;
-        if (!data?.length) throw Error('Modification non confirmée');
+
+        if (!data?.length) {
+            throw Error('Modification non confirmée');
+        }
 
         if (epoch === stockEpoch) {
             await loadShopping();
@@ -108,8 +224,10 @@ async function changeShopping(action) {
 
     } catch (e) {
         if (epoch === stockEpoch) {
-            shoppingError = 'Modification impossible. Réessayez.';
+            shoppingError =
+                'Modification impossible. Réessayez.';
         }
+
     } finally {
         if (epoch === stockEpoch) {
             shoppingBusy = false;
@@ -123,20 +241,24 @@ async function changeShopping(action) {
 
 function addShopping(name, quantity, unit) {
     return changeShopping(() =>
-        client.from('shopping_items').insert({
-            household_id: stockHome,
-            name: name,
-            quantity: quantity,
-            unit: unit,
-            checked: false
-        }).select('id')
+        client.from('shopping_items')
+            .insert({
+                household_id: stockHome,
+                name: name,
+                quantity: quantity,
+                unit: unit,
+                checked: false
+            })
+            .select('id')
     );
 }
 
 function toggleShopping(x) {
     return changeShopping(() =>
         client.from('shopping_items')
-            .update({ checked: !x.checked })
+            .update({
+                checked: !x.checked
+            })
             .eq('id', x.id)
             .eq('household_id', stockHome)
             .eq('checked', x.checked)
@@ -145,7 +267,9 @@ function toggleShopping(x) {
 }
 
 function deleteShopping(x) {
-    if (!confirm('Supprimer ' + x.name + ' ?')) return;
+    if (!confirm('Supprimer ' + x.name + ' ?')) {
+        return;
+    }
 
     return changeShopping(() =>
         client.from('shopping_items')
@@ -165,6 +289,7 @@ function shoppingDialog(x = null) {
     dialog.append(form);
 
     const name = document.createElement('input');
+
     name.value = x?.name || '';
     name.placeholder = 'Nom du produit';
     name.required = true;
@@ -172,14 +297,21 @@ function shoppingDialog(x = null) {
     name.setAttribute('aria-label', 'Produit');
 
     const quantity = document.createElement('input');
+
     quantity.type = 'number';
     quantity.min = '0.001';
     quantity.step = 'any';
     quantity.value = x?.quantity ?? 1;
     quantity.required = true;
-    quantity.setAttribute('aria-label', 'Quantité');
 
-    const unit = createShoppingUnit(x?.unit || 'pièce');
+    quantity.setAttribute(
+        'aria-label',
+        'Quantité'
+    );
+
+    const unit = createShoppingUnit(
+        x?.unit || 'pièce'
+    );
 
     const save = el(
         'button',
@@ -189,11 +321,15 @@ function shoppingDialog(x = null) {
     save.type = 'submit';
 
     const cancel = el('button', 'Annuler');
+
     cancel.type = 'button';
     cancel.onclick = () => dialog.close();
 
     form.append(
-        el('h2', x ? 'Modifier le produit' : 'Ajouter un produit'),
+        el(
+            'h2',
+            x ? 'Modifier le produit' : 'Ajouter un produit'
+        ),
         el('label', 'Produit'),
         name,
         el('label', 'Quantité'),
@@ -204,7 +340,10 @@ function shoppingDialog(x = null) {
         cancel
     );
 
-    dialog.addEventListener('close', () => dialog.remove());
+    dialog.addEventListener(
+        'close',
+        () => dialog.remove()
+    );
 
     form.onsubmit = async e => {
         e.preventDefault();
@@ -213,10 +352,12 @@ function shoppingDialog(x = null) {
         const newQuantity = Number(quantity.value);
         const newUnit = unit.value;
 
-        if (!newName ||
+        if (
+            !newName ||
             !Number.isFinite(newQuantity) ||
             newQuantity <= 0 ||
-            !newUnit) return;
+            !newUnit
+        ) return;
 
         dialog.close();
 
@@ -235,6 +376,7 @@ function shoppingDialog(x = null) {
                     .eq('unit', x.unit)
                     .select('id')
             );
+
         } else {
             await addShopping(
                 newName,
@@ -245,6 +387,7 @@ function shoppingDialog(x = null) {
     };
 
     content.append(dialog);
+
     dialog.showModal();
 }
 
@@ -254,12 +397,21 @@ function editShopping(x) {
 
 function shoppingActions(x) {
     const menu = document.createElement('details');
+
     menu.className = 'shopping-menu';
 
     const summary = el('summary', '⋮');
-    summary.setAttribute('aria-label', 'Actions pour ' + x.name);
 
-    const actions = el('div', '', 'shopping-menu-actions');
+    summary.setAttribute(
+        'aria-label',
+        'Actions pour ' + x.name
+    );
+
+    const actions = el(
+        'div',
+        '',
+        'shopping-menu-actions'
+    );
 
     const edit = btn('Modifier', () => {
         menu.open = false;
@@ -281,17 +433,38 @@ function shoppingActions(x) {
 }
 
 function renderCourses() {
-    const lowStocks = getLowStocks();
+    const lowStocks = getLowStocks()
+        .slice()
+        .sort(
+            (a, b) => a.name.localeCompare(
+                b.name,
+                'fr'
+            )
+        );
 
     const manualRows = shoppingHome === stockHome
-        ? shoppingRows : [];
+        ? shoppingRows
+        : [];
 
-    const pending = manualRows.filter(x => !x.checked);
-    const purchased = manualRows.filter(x => x.checked);
+    const pending = manualRows.filter(
+        x => !x.checked
+    );
 
-    const toolbar = el('div', '', 'shopping-toolbar');
+    const purchased = manualRows.filter(
+        x => x.checked
+    );
 
-    const add = btn('+ Ajouter un produit', () => shoppingDialog());
+    const toolbar = el(
+        'div',
+        '',
+        'shopping-toolbar'
+    );
+
+    const add = btn(
+        '+ Ajouter un produit',
+        () => shoppingDialog()
+    );
+
     add.disabled = shoppingBusy;
 
     toolbar.append(
@@ -307,7 +480,11 @@ function renderCourses() {
         toolbar
     );
 
-    if (!stockError && !shoppingError && shoppingHome === stockHome) {
+    if (
+        !stockError &&
+        !shoppingError &&
+        shoppingHome === stockHome
+    ) {
         content.append(
             el(
                 'p',
@@ -320,57 +497,55 @@ function renderCourses() {
         );
     }
 
-    content.append(el('h2', 'Courses automatiques'));
+    // COURSES AUTOMATIQUES
+
+    content.append(
+        el('h2', 'Courses automatiques')
+    );
 
     if (stockError) {
-        content.append(el('p', stockError, 'warning'));
+        content.append(
+            el('p', stockError, 'warning')
+        );
+
     } else {
-        const automaticList = el('section', '', 'panel shopping-list');
+        const automaticList = el(
+            'section',
+            '',
+            'panel shopping-list'
+        );
 
         if (!lowStocks.length) {
             automaticList.append(
-                el('p', 'Aucun produit à réapprovisionner.')
+                el(
+                    'p',
+                    'Aucun produit à réapprovisionner.'
+                )
             );
         }
 
         for (const x of lowStocks) {
-            const row = el('div', '', 'shopping-row');
+            const row = el(
+                'div',
+                '',
+                'shopping-row'
+            );
 
-            const info = el('div', '', 'shopping-info');
+            const title = el(
+                'span',
+                x.name,
+                'shopping-name'
+            );
 
-            info.append(
-                el('strong', x.name),
-                el(
-                    'small',
-                    'Stock minimum : ' + x.minimum_quantity + ' ' + x.unit,
-                    'muted'
-                )
+            const quantity = el(
+                'span',
+                getAutomaticPurchase(x),
+                'shopping-quantity'
             );
 
             row.append(
-                el('span', '!', 'shopping-alert'),
-                info,
-                el(
-                    'span',
-                    'Stock actuel : ' + x.quantity + ' ' + x.unit,
-                    'shopping-quantity'
-                )
-            );
-
-            const missing = Math.max(
-                0,
-                Number(x.minimum_quantity) - Number(x.quantity)
-            );
-
-            info.append(
-                el(
-                    'small',
-                    missing > 0
-                        ? 'Quantité manquante : ' +
-                          Number(missing.toFixed(9)) + ' ' + x.unit
-                        : 'Seuil atteint : réapprovisionnement à prévoir',
-                    'muted'
-                )
+                title,
+                quantity
             );
 
             automaticList.append(row);
@@ -379,17 +554,30 @@ function renderCourses() {
         content.append(automaticList);
     }
 
-    content.append(el('h2', 'Courses manuelles'));
+    // COURSES MANUELLES
+
+    content.append(
+        el('h2', 'Courses manuelles')
+    );
 
     if (shoppingError) {
-        content.append(el('p', shoppingError, 'warning'));
+        content.append(
+            el('p', shoppingError, 'warning')
+        );
     }
 
-    const manualList = el('section', '', 'panel shopping-list');
+    const manualList = el(
+        'section',
+        '',
+        'panel shopping-list'
+    );
 
     if (!manualRows.length) {
         manualList.append(
-            el('p', 'Aucun produit ajouté manuellement.')
+            el(
+                'p',
+                'Aucun produit ajouté manuellement.'
+            )
         );
     }
 
@@ -421,7 +609,11 @@ function renderCourses() {
             await toggleShopping(x);
         };
 
-        const title = el('span', x.name, 'shopping-name');
+        const title = el(
+            'span',
+            x.name,
+            'shopping-name'
+        );
 
         if (x.checked) {
             title.style.textDecoration = 'line-through';
@@ -432,7 +624,10 @@ function renderCourses() {
             title,
             el(
                 'span',
-                x.quantity + ' ' + x.unit,
+                formatShoppingQuantity(
+                    x.quantity,
+                    x.unit
+                ),
                 'shopping-quantity'
             ),
             shoppingActions(x)
