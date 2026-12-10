@@ -66,6 +66,24 @@ function normalizeProductName(value) {
         .trim();
 }
 
+// RECHERCHE PAR DEBUT DE MOT
+
+function matchesCatalogueProduct(productName, searchValue) {
+    const words = normalizeProductName(productName)
+        .split(/[^a-z0-9]+/)
+        .filter(Boolean);
+
+    const queryWords = normalizeProductName(searchValue)
+        .split(/[^a-z0-9]+/)
+        .filter(Boolean);
+
+    if (!queryWords.length) return false;
+
+    return queryWords.every(queryWord =>
+        words.some(word => word.startsWith(queryWord))
+    );
+}
+
 function getStockCategories(storage) {
     return [...new Set([
         ...(STOCK_CATEGORIES[storage] || []),
@@ -441,6 +459,8 @@ function editStock(x) {
         q.focus();
     }
 
+    // SUGGESTIONS DU CATALOGUE CORRIGEES
+
     function showCatalogueSuggestions() {
         suggestions.replaceChildren();
 
@@ -454,8 +474,10 @@ function editStock(x) {
 
         const matches = PRODUCT_CATALOGUE
             .filter(product =>
-                normalizeProductName(product[0])
-                    .includes(query)
+                matchesCatalogueProduct(
+                    product[0],
+                    query
+                )
             )
             .slice(0,8);
 
@@ -666,7 +688,7 @@ function editStock(x) {
 
     field(
         'expiry_date',
-        'Date de péremption (facultative)',
+        'Date de péremption (facultatif)',
         'date',
         x?.expiry_date
     );
