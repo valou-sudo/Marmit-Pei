@@ -1,34 +1,17 @@
 'use strict';
 
 const shoppingUnits = [
-    'pièce',
-    'kg',
-    'g',
-    'L',
-    'cL',
-    'mL',
-    'paquet',
-    'boîte',
-    'bouteille',
-    'sachet',
-    'botte',
-    'barquette',
-    'douzaine',
-    'plaquette',
-    'sac',
-    'brique',
-    'bocal',
-    'pot',
-    'tube',
-    'tablette',
-    'rouleau',
-    'lot',
-    'pack',
-    'filet'
+    'pièce', 'kg', 'g', 'L', 'cL', 'mL',
+    'paquet', 'boîte', 'bouteille', 'sachet',
+    'botte', 'barquette', 'douzaine',
+    'plaquette', 'sac', 'brique', 'bocal',
+    'pot', 'tube', 'tablette', 'rouleau',
+    'lot', 'pack', 'filet'
 ];
 
 function createShoppingUnit(value = 'pièce') {
     const select = document.createElement('select');
+
     select.required = true;
     select.setAttribute('aria-label', 'Unité');
 
@@ -45,6 +28,7 @@ function createShoppingUnit(value = 'pièce') {
     }
 
     select.value = value;
+
     return select;
 }
 
@@ -98,7 +82,9 @@ function formatShoppingQuantity(quantity, unit) {
         pluralShoppingUnit(unit, quantity);
 }
 
-function getAutomaticPurchase(x) {
+// CALCUL DES ACHATS AUTOMATIQUES
+
+function getAutomaticPurchaseDetails(x) {
     const current = Number(x.quantity);
     const minimum = Number(x.minimum_quantity);
 
@@ -124,24 +110,58 @@ function getAutomaticPurchase(x) {
             Math.ceil(ratio)
         );
 
+        return {
+            packaged: true,
+            count: packageCount,
+            packageQuantity: packageQuantity,
+            packageUnit: packageUnit,
+            quantity: packageCount * packageQuantity
+        };
+    }
+
+    return {
+        packaged: false,
+        count: 1,
+        packageQuantity: missing > 0 ? missing : 1,
+        packageUnit: x.unit,
+        quantity: missing > 0 ? missing : 1
+    };
+}
+
+function getAutomaticPurchase(x) {
+    const details = getAutomaticPurchaseDetails(x);
+
+    if (details.packaged) {
         let label = formatShoppingQuantity(
-            packageCount,
-            packageUnit
+            details.count,
+            details.packageUnit
         );
 
         if (x.unit === 'pièce') {
             label += ' de ' +
-                formatShoppingNumber(packageQuantity);
+                formatShoppingNumber(
+                    details.packageQuantity
+                );
         } else {
             label += ' de ' +
                 formatShoppingQuantity(
-                    packageQuantity,
+                    details.packageQuantity,
                     x.unit
                 );
         }
 
         return label;
     }
+
+    const missing = Math.max(
+        0,
+        Number(
+            (
+                Number(x.minimum_quantity) -
+                Number(x.quantity)
+            ).toFixed(9)
+        )
+    );
 
     if (missing > 0) {
         return formatShoppingQuantity(
@@ -158,6 +178,8 @@ let shoppingHome = null;
 let shoppingBusy = false;
 let shoppingError = '';
 let shoppingRequest = 0;
+
+// CHARGEMENT DES COURSES MANUELLES
 
 async function loadShopping() {
     const id = stockHome;
@@ -207,6 +229,7 @@ async function changeShopping(action) {
     if (shoppingBusy || !stockHome) return;
 
     const epoch = stockEpoch;
+
     shoppingBusy = true;
 
     try {
@@ -246,7 +269,10 @@ async function toggleAutomaticShopping(x) {
 
     const home = stockHome;
     const epoch = stockEpoch;
-    const previousChecked = Boolean(x.shopping_checked);
+
+    const previousChecked =
+        Boolean(x.shopping_checked);
+
     const newChecked = !previousChecked;
 
     shoppingBusy = true;
@@ -308,6 +334,481 @@ async function toggleAutomaticShopping(x) {
         }
     }
 }
+
+// RANGEMENT DES COURSES AUTOMATIQUES
+
+function getPurchasedAutomaticStocks() {
+    return stockRows
+        .filter(x => Boolean(x.shopping_checked))
+        .sort(
+            (a, b) => a.name.localeCompare(
+                b.name,
+                'fr'
+            )
+        );
+}
+
+function createStorageQuantityInput(
+    value,
+    label,
+    integer = false
+) {
+    const input = document.createElement('input');
+
+    input.type = 'number';
+    input.min = integer ? '1' : '0.000000001';
+    input.step = integer ? '1' : 'any';
+    input.value = value;
+    input.required = true;
+
+    input.setAttribute('aria-label', label);
+
+    return input;
+}
+
+function storageDialog() {
+    if (
+        shoppingBusy ||
+        stockBusy ||
+        !stockHome ||
+        stockError
+    ) return;
+
+    const items = getPurchasedAutomaticStocks();
+
+    if (!items.length) return;
+
+    const home = stockHome;
+    const epoch = stockEpoch;
+
+    const dialog = document.createElement('dialog');
+    const form = document.createElement('form');
+
+    dialog.append(form);
+
+    form.append(
+        el('h2', 'Ranger mes courses'),
+        el(
+            'p',
+            'Confirmez les quantités réellement achetées.',
+            'muted'
+        )
+    );
+
+    const entries = [];
+
+    for (const x of items) {
+        const details = getAutomaticPurchaseDetails(x);
+
+        const panel = el(
+            'section',
+            '',
+            'panel'
+        );
+
+        panel.append(
+            el('h3', x.name),
+            el(
+                'p',
+                'Stock actuel : ' +
+                formatShoppingQuantity(
+                    x.quantity,
+                    x.unit
+                ),
+                'muted'
+            )
+        );
+
+        const includeLabel = el(
+            'label',
+            'Ranger ce produit'
+        );
+
+        const include =
+            document.createElement('input');
+
+        include.type = 'checkbox';
+        include.checked = true;
+
+        includeLabel.prepend(include);
+
+        panel.append(includeLabel);
+
+        const fields = el('div', '');
+
+        let countInput = null;
+        let packageInput = null;
+        let quantityInput = null;
+
+        if (details.packaged) {
+            const countLabel = el(
+                'label',
+                'Nombre de conditionnements (' +
+                pluralShoppingUnit(
+                    details.packageUnit,
+                    2
+                ) +
+                ')'
+            );
+
+            countInput = createStorageQuantityInput(
+                details.count,
+                'Nombre de conditionnements pour ' +
+                x.name,
+                true
+            );
+
+            countLabel.append(countInput);
+
+            const packageLabel = el(
+                'label',
+                'Quantité par conditionnement (' +
+                x.unit +
+                ')'
+            );
+
+            packageInput = createStorageQuantityInput(
+                details.packageQuantity,
+                'Quantité par conditionnement pour ' +
+                x.name
+            );
+
+            packageLabel.append(packageInput);
+
+            fields.append(
+                countLabel,
+                packageLabel
+            );
+
+        } else {
+            const quantityLabel = el(
+                'label',
+                'Quantité achetée (' +
+                x.unit +
+                ')'
+            );
+
+            quantityInput = createStorageQuantityInput(
+                details.quantity,
+                'Quantité achetée pour ' +
+                x.name
+            );
+
+            quantityLabel.append(quantityInput);
+
+            fields.append(quantityLabel);
+        }
+
+        const added = el('p', '', 'muted');
+        const preview = el('p', '');
+
+        fields.append(added, preview);
+
+        panel.append(fields);
+
+        function getQuantity() {
+            if (details.packaged) {
+                return Number(
+                    (
+                        Number(countInput.value) *
+                        Number(packageInput.value)
+                    ).toFixed(9)
+                );
+            }
+
+            return Number(
+                Number(quantityInput.value).toFixed(9)
+            );
+        }
+
+        function updatePreview() {
+            const quantity = getQuantity();
+
+            const valid =
+                Number.isFinite(quantity) &&
+                quantity > 0;
+
+            if (!valid) {
+                added.textContent =
+                    'Indiquez une quantité valide.';
+
+                preview.textContent = '';
+
+                return;
+            }
+
+            const next = Number(
+                (
+                    Number(x.quantity) + quantity
+                ).toFixed(9)
+            );
+
+            added.textContent =
+                'Quantité à ajouter : ' +
+                formatShoppingQuantity(
+                    quantity,
+                    x.unit
+                );
+
+            preview.textContent =
+                'Nouveau stock estimé : ' +
+                formatShoppingQuantity(
+                    next,
+                    x.unit
+                );
+        }
+
+        const inputs = [
+            countInput,
+            packageInput,
+            quantityInput
+        ].filter(Boolean);
+
+        for (const input of inputs) {
+            input.addEventListener(
+                'input',
+                updatePreview
+            );
+        }
+
+        include.onchange = () => {
+            fields.hidden = !include.checked;
+
+            for (const input of inputs) {
+                input.disabled = !include.checked;
+            }
+        };
+
+        updatePreview();
+
+        entries.push({
+            stock: x,
+            include: include,
+            getQuantity: getQuantity,
+            inputs: inputs
+        });
+
+        form.append(panel);
+    }
+
+    const message = el('p', '', 'warning');
+
+    message.setAttribute('role', 'status');
+
+    const save = el(
+        'button',
+        'Valider le rangement'
+    );
+
+    save.type = 'submit';
+
+    const cancel = el('button', 'Annuler');
+
+    cancel.type = 'button';
+
+    cancel.onclick = () => {
+        if (!shoppingBusy) {
+            dialog.close();
+        }
+    };
+
+    form.append(
+        message,
+        save,
+        cancel
+    );
+
+    dialog.addEventListener(
+        'cancel',
+        e => {
+            if (shoppingBusy) {
+                e.preventDefault();
+            }
+        }
+    );
+
+    dialog.addEventListener(
+        'close',
+        () => dialog.remove()
+    );
+
+    form.onsubmit = async e => {
+        e.preventDefault();
+
+        if (
+            shoppingBusy ||
+            stockBusy ||
+            home !== stockHome ||
+            epoch !== stockEpoch
+        ) return;
+
+        const selected = entries.filter(
+            entry => entry.include.checked
+        );
+
+        if (!selected.length) {
+            message.textContent =
+                'Sélectionnez au moins un produit.';
+
+            return;
+        }
+
+        const payload = [];
+
+        for (const entry of selected) {
+            const quantity = entry.getQuantity();
+
+            if (
+                !Number.isFinite(quantity) ||
+                quantity <= 0 ||
+                !entry.stock.shopping_checked_at ||
+                entry.inputs.some(
+                    input => !input.checkValidity()
+                )
+            ) {
+                message.textContent =
+                    'Vérifiez les informations de ' +
+                    entry.stock.name +
+                    '.';
+
+                return;
+            }
+
+            payload.push({
+                id: entry.stock.id,
+                quantity: quantity,
+                checked_at:
+                    entry.stock.shopping_checked_at
+            });
+        }
+
+        shoppingBusy = true;
+        shoppingError = '';
+
+        save.disabled = true;
+        cancel.disabled = true;
+
+        const controls = Array.from(
+            form.querySelectorAll('input')
+        );
+
+        const previousStates = controls.map(
+            input => input.disabled
+        );
+
+        for (const input of controls) {
+            input.disabled = true;
+        }
+
+        message.textContent =
+            'Rangement en cours…';
+
+        try {
+            const { data, error } = await client.rpc(
+                'store_automatic_shopping',
+                {
+                    p_household_id: home,
+                    p_items: payload
+                }
+            );
+
+            if (error) throw error;
+
+            if (Number(data) !== payload.length) {
+                throw Error(
+                    'Rangement non confirmé'
+                );
+            }
+
+            if (
+                epoch !== stockEpoch ||
+                home !== stockHome
+            ) return;
+
+            dialog.close();
+
+            await loadStocks();
+
+            if (
+                epoch !== stockEpoch ||
+                home !== stockHome
+            ) return;
+
+            shoppingBusy = false;
+
+            if (active === 'courses') {
+                render();
+            }
+
+            alert(
+                payload.length +
+                ' produit(s) rangé(s) avec succès.'
+            );
+
+        } catch (e) {
+            if (
+                epoch !== stockEpoch ||
+                home !== stockHome
+            ) return;
+
+            console.error(
+                'Erreur de rangement :',
+                e
+            );
+
+            await loadStocks();
+
+            if (
+                epoch !== stockEpoch ||
+                home !== stockHome
+            ) return;
+
+            shoppingBusy = false;
+
+            if (dialog.open) {
+                message.textContent =
+                    'Rangement non confirmé. ' +
+                    'Fermez cette fenêtre et vérifiez ' +
+                    'vos stocks avant de réessayer.';
+
+                save.disabled = true;
+                cancel.disabled = false;
+
+                for (let i = 0; i < controls.length; i++) {
+                    controls[i].disabled =
+                        previousStates[i];
+                }
+
+                dialog.addEventListener(
+                    'close',
+                    () => {
+                        if (active === 'courses') {
+                            render();
+                        }
+                    },
+                    { once: true }
+                );
+
+            } else if (active === 'courses') {
+                render();
+            }
+
+        } finally {
+            if (
+                epoch === stockEpoch &&
+                home === stockHome
+            ) {
+                shoppingBusy = false;
+            }
+        }
+    };
+
+    content.append(dialog);
+
+    dialog.showModal();
+}
+
+// AJOUT DES COURSES MANUELLES
 
 function addShopping(name, quantity, unit) {
     return changeShopping(() =>
@@ -636,9 +1137,8 @@ function renderCourses() {
         x => !x.shopping_checked
     );
 
-    const automaticPurchased = lowStocks.filter(
-        x => x.shopping_checked
-    );
+    const automaticPurchased =
+        getPurchasedAutomaticStocks();
 
     const manualRows = shoppingHome === stockHome
         ? shoppingRows
@@ -676,9 +1176,25 @@ function renderCourses() {
         }
     );
 
-    refresh.disabled = shoppingBusy;
+    refresh.disabled = shoppingBusy || stockBusy;
 
     toolbar.append(refresh);
+
+    // BOUTON RANGER MES COURSES
+
+    if (automaticPurchased.length && !stockError) {
+        const store = btn(
+            'Ranger mes courses (' +
+            automaticPurchased.length +
+            ')',
+            storageDialog
+        );
+
+        store.disabled =
+            shoppingBusy || stockBusy;
+
+        toolbar.append(store);
+    }
 
     content.append(
         el('h1', 'Mes courses'),
@@ -726,7 +1242,10 @@ function renderCourses() {
             'panel shopping-list'
         );
 
-        if (!lowStocks.length) {
+        if (
+            !automaticPending.length &&
+            !automaticPurchased.length
+        ) {
             automaticList.append(
                 el(
                     'p',
@@ -752,8 +1271,6 @@ function renderCourses() {
     content.append(
         el('h2', 'Courses manuelles')
     );
-
-    // BOUTON D'AJOUT SOUS LA RUBRIQUE MANUELLE
 
     const manualToolbar = el(
         'div',
