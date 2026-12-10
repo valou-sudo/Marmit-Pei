@@ -179,7 +179,7 @@ let shoppingBusy = false;
 let shoppingError = '';
 let shoppingRequest = 0;
 
-// CHARGEMENT DES COURSES MANUELLES
+// CHARGEMENT DES COURSES
 
 async function loadShopping() {
     const id = stockHome;
@@ -335,7 +335,7 @@ async function toggleAutomaticShopping(x) {
     }
 }
 
-// RANGEMENT DES COURSES AUTOMATIQUES
+// PRODUITS ACHETES
 
 function getPurchasedAutomaticStocks() {
     return stockRows
@@ -347,6 +347,23 @@ function getPurchasedAutomaticStocks() {
             )
         );
 }
+
+function getPurchasedManualShopping() {
+    if (shoppingHome !== stockHome) {
+        return [];
+    }
+
+    return shoppingRows
+        .filter(x => Boolean(x.checked))
+        .sort(
+            (a, b) => a.name.localeCompare(
+                b.name,
+                'fr'
+            )
+        );
+}
+
+// OUTILS DU RANGEMENT
 
 function createStorageQuantityInput(
     value,
@@ -366,6 +383,1034 @@ function createStorageQuantityInput(
     return input;
 }
 
+function createStorageField(label, control) {
+    const wrapper = el('label', label);
+
+    wrapper.append(control);
+
+    return wrapper;
+}
+
+function createStorageSelect(options) {
+    const select = document.createElement('select');
+
+    for (const item of options) {
+        const option = el('option', item.label);
+
+        option.value = item.value;
+
+        select.append(option);
+    }
+
+    return select;
+}
+
+function normalizeStorageName(value) {
+    return String(value || '')
+        .toLowerCase()
+        .replace(/œ/g, 'oe')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim()
+        .replace(/\s+/g, ' ');
+}
+
+function getStorageLocationLabel(value) {
+    const labels = {
+        frigo: 'Frigo',
+        placard: 'Placard',
+        congelateur: 'Congélateur'
+    };
+
+    return labels[value] || value;
+}
+
+function convertStorageQuantity(
+    quantity,
+    fromUnit,
+    toUnit
+) {
+    const value = Number(quantity);
+
+    if (!Number.isFinite(value)) {
+        return null;
+    }
+
+    if (fromUnit === toUnit) {
+        return value;
+    }
+
+    const mass = {
+        kg: 1000,
+        g: 1
+    };
+
+    const volume = {
+        L: 1000,
+        cL: 10,
+        mL: 1
+    };
+
+    if (
+        Object.hasOwn(mass, fromUnit) &&
+        Object.hasOwn(mass, toUnit)
+    ) {
+        return value *
+            mass[fromUnit] /
+            mass[toUnit];
+    }
+
+    if (
+        Object.hasOwn(volume, fromUnit) &&
+        Object.hasOwn(volume, toUnit)
+    ) {
+        return value *
+            volume[fromUnit] /
+            volume[toUnit];
+    }
+
+    if (
+        fromUnit === 'douzaine' &&
+        toUnit === 'pièce'
+    ) {
+        return value * 12;
+    }
+
+    if (
+        fromUnit === 'pièce' &&
+        toUnit === 'douzaine'
+    ) {
+        return value / 12;
+    }
+
+    return null;
+}
+
+function getManualSuggestedQuantity(
+    shopping,
+    stock
+) {
+    const converted = convertStorageQuantity(
+        shopping.quantity,
+        shopping.unit,
+        stock.unit
+    );
+
+    if (converted !== null) {
+        return Number(converted.toFixed(9));
+    }
+
+    if (
+        shopping.unit === stock.purchase_unit &&
+        Number(stock.purchase_quantity) > 0
+    ) {
+        return Number(
+            (
+                Number(shopping.quantity) *
+                Number(stock.purchase_quantity)
+            ).toFixed(9)
+        );
+    }
+
+    return null;
+}
+
+function getStorageCatalogueProduct(name) {
+    if (
+        typeof PRODUCT_CATALOGUE === 'undefined' ||
+        !Array.isArray(PRODUCT_CATALOGUE)
+    ) {
+        return null;
+    }
+
+    const normalized = normalizeStorageName(name);
+
+    return PRODUCT_CATALOGUE.find(
+        product =>
+            normalizeStorageName(product[0]) ===
+            normalized
+    ) || null;
+}
+
+function getStorageCategoryOptions(storage) {
+    const categories = new Set([
+        'Non classé'
+    ]);
+
+    if (
+        typeof PRODUCT_CATALOGUE !== 'undefined' &&
+        Array.isArray(PRODUCT_CATALOGUE)
+    ) {
+        for (const product of PRODUCT_CATALOGUE) {
+            if (
+                product[1] === storage &&
+                product[2]
+            ) {
+                categories.add(product[2]);
+            }
+        }
+    }
+
+    for (const stock of stockRows) {
+        if (
+            stock.storage === storage &&
+            stock.category
+        ) {
+            categories.add(stock.category);
+        }
+    }
+
+    return [...categories].sort(
+        (a, b) => a.localeCompare(b, 'fr')
+    );
+}
+
+// PANNEAU DE RANGEMENT AUTOMATIQUE
+
+function createAutomaticStorageEntry(x) {
+    const details = getAutomaticPurchaseDetails(x);
+
+    const panel = el('section', '', 'panel');
+
+    panel.append(
+        el('h3', x.name),
+        el(
+            'p',
+            'Stock actuel : ' +
+            formatShoppingQuantity(
+                x.quantity,
+                x.unit
+            ),
+            'muted'
+        )
+    );
+
+    const include =
+        document.createElement('input');
+
+    include.type = 'checkbox';
+    include.checked = true;
+
+    const includeLabel = el(
+        'label',
+        'Ranger ce produit'
+    );
+
+    includeLabel.prepend(include);
+
+    panel.append(includeLabel);
+
+    const fields = el('div', '');
+
+    let countInput = null;
+    let packageInput = null;
+    let quantityInput = null;
+
+    if (details.packaged) {
+        countInput = createStorageQuantityInput(
+            details.count,
+            'Nombre de conditionnements pour ' +
+            x.name,
+            true
+        );
+
+        packageInput = createStorageQuantityInput(
+            details.packageQuantity,
+            'Quantité par conditionnement pour ' +
+            x.name
+        );
+
+        fields.append(
+            createStorageField(
+                'Nombre de conditionnements (' +
+                pluralShoppingUnit(
+                    details.packageUnit,
+                    2
+                ) +
+                ')',
+                countInput
+            ),
+            createStorageField(
+                'Quantité par conditionnement (' +
+                x.unit +
+                ')',
+                packageInput
+            )
+        );
+
+    } else {
+        quantityInput = createStorageQuantityInput(
+            details.quantity,
+            'Quantité achetée pour ' +
+            x.name
+        );
+
+        fields.append(
+            createStorageField(
+                'Quantité achetée (' +
+                x.unit +
+                ')',
+                quantityInput
+            )
+        );
+    }
+
+    const added = el('p', '', 'muted');
+    const preview = el('p', '');
+
+    fields.append(added, preview);
+
+    panel.append(fields);
+
+    function getQuantity() {
+        if (details.packaged) {
+            return Number(
+                (
+                    Number(countInput.value) *
+                    Number(packageInput.value)
+                ).toFixed(9)
+            );
+        }
+
+        return Number(
+            Number(quantityInput.value).toFixed(9)
+        );
+    }
+
+    function updatePreview() {
+        const quantity = getQuantity();
+
+        if (
+            !Number.isFinite(quantity) ||
+            quantity <= 0
+        ) {
+            added.textContent =
+                'Indiquez une quantité valide.';
+
+            preview.textContent = '';
+
+            return;
+        }
+
+        const next = Number(
+            (
+                Number(x.quantity) + quantity
+            ).toFixed(9)
+        );
+
+        added.textContent =
+            'Quantité à ajouter : ' +
+            formatShoppingQuantity(
+                quantity,
+                x.unit
+            );
+
+        preview.textContent =
+            'Nouveau stock estimé : ' +
+            formatShoppingQuantity(
+                next,
+                x.unit
+            );
+    }
+
+    const inputs = [
+        countInput,
+        packageInput,
+        quantityInput
+    ].filter(Boolean);
+
+    for (const input of inputs) {
+        input.addEventListener(
+            'input',
+            updatePreview
+        );
+    }
+
+    include.onchange = () => {
+        fields.hidden = !include.checked;
+
+        for (const input of inputs) {
+            input.disabled = !include.checked;
+        }
+    };
+
+    updatePreview();
+
+    return {
+        panel: panel,
+        include: include,
+        type: 'automatic',
+
+        getPayload() {
+            const quantity = getQuantity();
+
+            if (
+                !Number.isFinite(quantity) ||
+                quantity <= 0 ||
+                !x.shopping_checked_at ||
+                inputs.some(
+                    input => !input.checkValidity()
+                )
+            ) {
+                throw Error(
+                    'Vérifiez les informations de ' +
+                    x.name +
+                    '.'
+                );
+            }
+
+            return {
+                id: x.id,
+                quantity: quantity,
+                checked_at:
+                    x.shopping_checked_at
+            };
+        }
+    };
+}
+
+// PANNEAU DE RANGEMENT MANUEL
+
+function createManualStorageEntry(x) {
+    const panel = el('section', '', 'panel');
+
+    panel.append(
+        el('h3', x.name),
+        el(
+            'p',
+            'Achat prévu : ' +
+            formatShoppingQuantity(
+                x.quantity,
+                x.unit
+            ),
+            'muted'
+        )
+    );
+
+    const include =
+        document.createElement('input');
+
+    include.type = 'checkbox';
+    include.checked = true;
+
+    const includeLabel = el(
+        'label',
+        'Traiter ce produit'
+    );
+
+    includeLabel.prepend(include);
+
+    panel.append(includeLabel);
+
+    const fields = el('div', '');
+
+    panel.append(fields);
+
+    const action = createStorageSelect([
+        {
+            value: '',
+            label: 'Choisir une action'
+        },
+        {
+            value: 'existing',
+            label: 'Ajouter à un stock existant'
+        },
+        {
+            value: 'new',
+            label: 'Créer un nouveau produit'
+        },
+        {
+            value: 'remove',
+            label: 'Retirer sans stocker'
+        }
+    ]);
+
+    action.required = true;
+
+    fields.append(
+        createStorageField(
+            'Que faire de cet achat ?',
+            action
+        )
+    );
+
+    // RECHERCHE DES STOCKS EXISTANTS
+
+    const sortedStocks = stockRows
+        .slice()
+        .sort(
+            (a, b) => a.name.localeCompare(
+                b.name,
+                'fr'
+            )
+        );
+
+    const matches = sortedStocks.filter(
+        stock =>
+            normalizeStorageName(stock.name) ===
+            normalizeStorageName(x.name)
+    );
+
+    const existingFields = el('div', '');
+
+    const stockOptions = [
+        {
+            value: '',
+            label: 'Sélectionner un produit'
+        }
+    ];
+
+    for (const stock of sortedStocks) {
+        stockOptions.push({
+            value: stock.id,
+            label:
+                stock.name +
+                ' (' +
+                getStorageLocationLabel(
+                    stock.storage
+                ) +
+                ' - ' +
+                formatShoppingQuantity(
+                    stock.quantity,
+                    stock.unit
+                ) +
+                ')'
+        });
+    }
+
+    const target = createStorageSelect(
+        stockOptions
+    );
+
+    target.required = true;
+
+    const existingQuantity =
+        createStorageQuantityInput(
+            '',
+            'Quantité à ajouter au stock'
+        );
+
+    const existingQuantityLabel =
+        createStorageField(
+            'Quantité à ajouter',
+            existingQuantity
+        );
+
+    const existingInfo = el('p', '', 'muted');
+    const existingPreview = el('p', '');
+
+    existingFields.append(
+        createStorageField(
+            'Produit en stock',
+            target
+        ),
+        existingQuantityLabel,
+        existingInfo,
+        existingPreview
+    );
+
+    if (matches.length === 1) {
+        target.value = matches[0].id;
+    }
+
+    function getTargetStock() {
+        return sortedStocks.find(
+            stock => stock.id === target.value
+        );
+    }
+
+    function updateExistingPreview() {
+        const stock = getTargetStock();
+
+        if (!stock) {
+            existingPreview.textContent = '';
+
+            return;
+        }
+
+        const quantity = Number(
+            existingQuantity.value
+        );
+
+        if (
+            !Number.isFinite(quantity) ||
+            quantity <= 0
+        ) {
+            existingPreview.textContent =
+                'Indiquez la quantité réellement achetée.';
+
+            return;
+        }
+
+        const next = Number(
+            (
+                Number(stock.quantity) +
+                quantity
+            ).toFixed(9)
+        );
+
+        existingPreview.textContent =
+            'Nouveau stock estimé : ' +
+            formatShoppingQuantity(
+                next,
+                stock.unit
+            );
+    }
+
+    function updateExistingTarget() {
+        const stock = getTargetStock();
+
+        existingQuantity.value = '';
+        existingInfo.textContent = '';
+        existingPreview.textContent = '';
+
+        existingQuantityLabel.firstChild.textContent =
+            'Quantité à ajouter';
+
+        if (!stock) return;
+
+        existingQuantityLabel.firstChild.textContent =
+            'Quantité à ajouter (' +
+            stock.unit +
+            ')';
+
+        const suggested =
+            getManualSuggestedQuantity(
+                x,
+                stock
+            );
+
+        if (suggested !== null) {
+            existingQuantity.value = suggested;
+
+            existingInfo.textContent =
+                'Quantité proposée : vérifiez-la ' +
+                'avant de valider.';
+
+        } else {
+            existingInfo.textContent =
+                'Les unités sont différentes. ' +
+                'Indiquez la quantité réelle en ' +
+                stock.unit +
+                '.';
+        }
+
+        updateExistingPreview();
+    }
+
+    target.onchange = updateExistingTarget;
+
+    existingQuantity.oninput =
+        updateExistingPreview;
+
+    // CREATION D'UN NOUVEAU PRODUIT
+
+    const newFields = el('div', '');
+
+    const catalogue =
+        getStorageCatalogueProduct(x.name);
+
+    const name = document.createElement('input');
+
+    name.value = x.name;
+    name.required = true;
+    name.maxLength = 150;
+
+    const newQuantity =
+        createStorageQuantityInput(
+            x.quantity,
+            'Quantité du nouveau produit'
+        );
+
+    const newUnit = createShoppingUnit(x.unit);
+
+    const storage = createStorageSelect([
+        {
+            value: '',
+            label: 'Choisir un emplacement'
+        },
+        {
+            value: 'frigo',
+            label: 'Frigo'
+        },
+        {
+            value: 'placard',
+            label: 'Placard'
+        },
+        {
+            value: 'congelateur',
+            label: 'Congélateur'
+        }
+    ]);
+
+    storage.required = true;
+
+    if (catalogue) {
+        storage.value = catalogue[1];
+    }
+
+    const category =
+        document.createElement('select');
+
+    const customCategory =
+        document.createElement('input');
+
+    customCategory.placeholder =
+        'Nom de la catégorie';
+
+    customCategory.maxLength = 100;
+
+    const customCategoryLabel =
+        createStorageField(
+            'Nouvelle catégorie',
+            customCategory
+        );
+
+    const expiry =
+        document.createElement('input');
+
+    expiry.type = 'date';
+
+    function updateCategories(preferred = '') {
+        category.replaceChildren();
+
+        const options =
+            getStorageCategoryOptions(
+                storage.value
+            );
+
+        if (
+            preferred &&
+            !options.includes(preferred)
+        ) {
+            options.push(preferred);
+        }
+
+        for (const value of options) {
+            const option = el('option', value);
+
+            option.value = value;
+
+            category.append(option);
+        }
+
+        const custom = el(
+            'option',
+            '+ Nouvelle catégorie'
+        );
+
+        custom.value = '__custom__';
+
+        category.append(custom);
+
+        category.value = preferred ||
+            'Non classé';
+
+        updateManualVisibility();
+    }
+
+    const newPreview = el('p', '');
+
+    function updateNewPreview() {
+        const quantity = Number(
+            newQuantity.value
+        );
+
+        if (
+            !Number.isFinite(quantity) ||
+            quantity <= 0
+        ) {
+            newPreview.textContent = '';
+
+            return;
+        }
+
+        newPreview.textContent =
+            'Nouveau stock : ' +
+            formatShoppingQuantity(
+                quantity,
+                newUnit.value
+            );
+    }
+
+    let previousNewUnit = newUnit.value;
+
+    newUnit.onchange = () => {
+        const converted =
+            convertStorageQuantity(
+                newQuantity.value,
+                previousNewUnit,
+                newUnit.value
+            );
+
+        newQuantity.value =
+            converted !== null && converted > 0
+                ? Number(converted.toFixed(9))
+                : '';
+
+        previousNewUnit = newUnit.value;
+
+        updateNewPreview();
+    };
+
+    newQuantity.oninput = updateNewPreview;
+
+    storage.onchange = () => {
+        updateCategories();
+    };
+
+    category.onchange = () => {
+        updateManualVisibility();
+    };
+
+    newFields.append(
+        createStorageField(
+            'Nom du produit',
+            name
+        ),
+        createStorageField(
+            'Quantité réellement achetée',
+            newQuantity
+        ),
+        createStorageField(
+            'Unité du stock',
+            newUnit
+        ),
+        createStorageField(
+            'Emplacement',
+            storage
+        ),
+        createStorageField(
+            'Catégorie',
+            category
+        ),
+        customCategoryLabel,
+        createStorageField(
+            'Date de péremption (facultative)',
+            expiry
+        ),
+        el(
+            'p',
+            'Ce produit sera créé comme non permanent.',
+            'muted'
+        ),
+        newPreview
+    );
+
+    // RETRAIT SANS STOCKAGE
+
+    const removeFields = el('div', '');
+
+    removeFields.append(
+        el(
+            'p',
+            'Ce produit sera retiré de la liste ' +
+            'de courses sans modifier les stocks.',
+            'muted'
+        )
+    );
+
+    const removeConfirm =
+        document.createElement('input');
+
+    removeConfirm.type = 'checkbox';
+
+    const removeLabel = el(
+        'label',
+        'Je confirme le retrait sans stockage'
+    );
+
+    removeLabel.prepend(removeConfirm);
+
+    removeFields.append(removeLabel);
+
+    fields.append(
+        existingFields,
+        newFields,
+        removeFields
+    );
+
+    function setFieldsEnabled(
+        container,
+        enabled
+    ) {
+        container.hidden = !enabled;
+
+        for (
+            const control of
+            container.querySelectorAll(
+                'input, select'
+            )
+        ) {
+            control.disabled = !enabled;
+        }
+    }
+
+    function updateManualVisibility() {
+        const enabled = include.checked;
+
+        fields.hidden = !enabled;
+
+        action.disabled = !enabled;
+
+        setFieldsEnabled(
+            existingFields,
+            enabled &&
+            action.value === 'existing'
+        );
+
+        setFieldsEnabled(
+            newFields,
+            enabled &&
+            action.value === 'new'
+        );
+
+        setFieldsEnabled(
+            removeFields,
+            enabled &&
+            action.value === 'remove'
+        );
+
+        const showCustom =
+            enabled &&
+            action.value === 'new' &&
+            category.value === '__custom__';
+
+        customCategoryLabel.hidden =
+            !showCustom;
+
+        customCategory.disabled =
+            !showCustom;
+
+        customCategory.required =
+            showCustom;
+    }
+
+    include.onchange =
+        updateManualVisibility;
+
+    action.onchange =
+        updateManualVisibility;
+
+    updateCategories(
+        catalogue ? catalogue[2] : ''
+    );
+
+    updateExistingTarget();
+
+    updateNewPreview();
+
+    updateManualVisibility();
+
+    // PREPARATION DES DONNEES POUR SUPABASE
+
+    return {
+        panel: panel,
+        include: include,
+        type: 'manual',
+
+        getPayload() {
+            const payload = {
+                id: x.id,
+                action: action.value,
+                expected_name: x.name,
+                expected_quantity: x.quantity,
+                expected_unit: x.unit
+            };
+
+            if (action.value === 'existing') {
+                const stock = getTargetStock();
+
+                const quantity = Number(
+                    existingQuantity.value
+                );
+
+                if (
+                    !stock ||
+                    !Number.isFinite(quantity) ||
+                    quantity <= 0 ||
+                    !existingQuantity.checkValidity()
+                ) {
+                    throw Error(
+                        'Vérifiez le stock et la quantité de ' +
+                        x.name +
+                        '.'
+                    );
+                }
+
+                payload.stock_id = stock.id;
+                payload.quantity = quantity;
+                payload.unit = stock.unit;
+
+                return payload;
+            }
+
+            if (action.value === 'new') {
+                const quantity = Number(
+                    newQuantity.value
+                );
+
+                const categoryValue =
+                    category.value === '__custom__'
+                        ? customCategory.value.trim()
+                        : category.value;
+
+                if (
+                    !name.value.trim() ||
+                    !Number.isFinite(quantity) ||
+                    quantity <= 0 ||
+                    !newQuantity.checkValidity() ||
+                    !newUnit.value ||
+                    !storage.value ||
+                    !categoryValue
+                ) {
+                    throw Error(
+                        'Complétez les informations de ' +
+                        x.name +
+                        '.'
+                    );
+                }
+
+                payload.name =
+                    name.value.trim();
+
+                payload.quantity = quantity;
+
+                payload.unit = newUnit.value;
+
+                payload.storage = storage.value;
+
+                payload.category = categoryValue;
+
+                payload.expiry_date =
+                    expiry.value || null;
+
+                return payload;
+            }
+
+            if (action.value === 'remove') {
+                if (!removeConfirm.checked) {
+                    throw Error(
+                        'Confirmez le retrait de ' +
+                        x.name +
+                        '.'
+                    );
+                }
+
+                return payload;
+            }
+
+            throw Error(
+                'Choisissez une action pour ' +
+                x.name +
+                '.'
+            );
+        }
+    };
+}
+
+// FENETRE UNIQUE DE RANGEMENT
+
 function storageDialog() {
     if (
         shoppingBusy ||
@@ -374,15 +1419,26 @@ function storageDialog() {
         stockError
     ) return;
 
-    const items = getPurchasedAutomaticStocks();
+    const automaticItems =
+        getPurchasedAutomaticStocks();
 
-    if (!items.length) return;
+    const manualItems = shoppingError
+        ? []
+        : getPurchasedManualShopping();
+
+    if (
+        !automaticItems.length &&
+        !manualItems.length
+    ) return;
 
     const home = stockHome;
     const epoch = stockEpoch;
 
-    const dialog = document.createElement('dialog');
-    const form = document.createElement('form');
+    const dialog =
+        document.createElement('dialog');
+
+    const form =
+        document.createElement('form');
 
     dialog.append(form);
 
@@ -397,198 +1453,34 @@ function storageDialog() {
 
     const entries = [];
 
-    for (const x of items) {
-        const details = getAutomaticPurchaseDetails(x);
-
-        const panel = el(
-            'section',
-            '',
-            'panel'
+    if (automaticItems.length) {
+        form.append(
+            el('h3', 'Courses automatiques')
         );
 
-        panel.append(
-            el('h3', x.name),
-            el(
-                'p',
-                'Stock actuel : ' +
-                formatShoppingQuantity(
-                    x.quantity,
-                    x.unit
-                ),
-                'muted'
-            )
+        for (const x of automaticItems) {
+            const entry =
+                createAutomaticStorageEntry(x);
+
+            entries.push(entry);
+
+            form.append(entry.panel);
+        }
+    }
+
+    if (manualItems.length) {
+        form.append(
+            el('h3', 'Courses manuelles')
         );
 
-        const includeLabel = el(
-            'label',
-            'Ranger ce produit'
-        );
+        for (const x of manualItems) {
+            const entry =
+                createManualStorageEntry(x);
 
-        const include =
-            document.createElement('input');
+            entries.push(entry);
 
-        include.type = 'checkbox';
-        include.checked = true;
-
-        includeLabel.prepend(include);
-
-        panel.append(includeLabel);
-
-        const fields = el('div', '');
-
-        let countInput = null;
-        let packageInput = null;
-        let quantityInput = null;
-
-        if (details.packaged) {
-            const countLabel = el(
-                'label',
-                'Nombre de conditionnements (' +
-                pluralShoppingUnit(
-                    details.packageUnit,
-                    2
-                ) +
-                ')'
-            );
-
-            countInput = createStorageQuantityInput(
-                details.count,
-                'Nombre de conditionnements pour ' +
-                x.name,
-                true
-            );
-
-            countLabel.append(countInput);
-
-            const packageLabel = el(
-                'label',
-                'Quantité par conditionnement (' +
-                x.unit +
-                ')'
-            );
-
-            packageInput = createStorageQuantityInput(
-                details.packageQuantity,
-                'Quantité par conditionnement pour ' +
-                x.name
-            );
-
-            packageLabel.append(packageInput);
-
-            fields.append(
-                countLabel,
-                packageLabel
-            );
-
-        } else {
-            const quantityLabel = el(
-                'label',
-                'Quantité achetée (' +
-                x.unit +
-                ')'
-            );
-
-            quantityInput = createStorageQuantityInput(
-                details.quantity,
-                'Quantité achetée pour ' +
-                x.name
-            );
-
-            quantityLabel.append(quantityInput);
-
-            fields.append(quantityLabel);
+            form.append(entry.panel);
         }
-
-        const added = el('p', '', 'muted');
-        const preview = el('p', '');
-
-        fields.append(added, preview);
-
-        panel.append(fields);
-
-        function getQuantity() {
-            if (details.packaged) {
-                return Number(
-                    (
-                        Number(countInput.value) *
-                        Number(packageInput.value)
-                    ).toFixed(9)
-                );
-            }
-
-            return Number(
-                Number(quantityInput.value).toFixed(9)
-            );
-        }
-
-        function updatePreview() {
-            const quantity = getQuantity();
-
-            const valid =
-                Number.isFinite(quantity) &&
-                quantity > 0;
-
-            if (!valid) {
-                added.textContent =
-                    'Indiquez une quantité valide.';
-
-                preview.textContent = '';
-
-                return;
-            }
-
-            const next = Number(
-                (
-                    Number(x.quantity) + quantity
-                ).toFixed(9)
-            );
-
-            added.textContent =
-                'Quantité à ajouter : ' +
-                formatShoppingQuantity(
-                    quantity,
-                    x.unit
-                );
-
-            preview.textContent =
-                'Nouveau stock estimé : ' +
-                formatShoppingQuantity(
-                    next,
-                    x.unit
-                );
-        }
-
-        const inputs = [
-            countInput,
-            packageInput,
-            quantityInput
-        ].filter(Boolean);
-
-        for (const input of inputs) {
-            input.addEventListener(
-                'input',
-                updatePreview
-            );
-        }
-
-        include.onchange = () => {
-            fields.hidden = !include.checked;
-
-            for (const input of inputs) {
-                input.disabled = !include.checked;
-            }
-        };
-
-        updatePreview();
-
-        entries.push({
-            stock: x,
-            include: include,
-            getQuantity: getQuantity,
-            inputs: inputs
-        });
-
-        form.append(panel);
     }
 
     const message = el('p', '', 'warning');
@@ -629,7 +1521,16 @@ function storageDialog() {
 
     dialog.addEventListener(
         'close',
-        () => dialog.remove()
+        () => {
+            dialog.remove();
+
+            if (
+                !shoppingBusy &&
+                active === 'courses'
+            ) {
+                render();
+            }
+        }
     );
 
     form.onsubmit = async e => {
@@ -653,33 +1554,63 @@ function storageDialog() {
             return;
         }
 
-        const payload = [];
+        const automaticPayload = [];
+        const manualPayload = [];
 
-        for (const entry of selected) {
-            const quantity = entry.getQuantity();
+        try {
+            for (const entry of selected) {
+                const payload =
+                    entry.getPayload();
 
-            if (
-                !Number.isFinite(quantity) ||
-                quantity <= 0 ||
-                !entry.stock.shopping_checked_at ||
-                entry.inputs.some(
-                    input => !input.checkValidity()
-                )
-            ) {
+                if (
+                    entry.type === 'automatic'
+                ) {
+                    automaticPayload.push(payload);
+
+                } else {
+                    manualPayload.push(payload);
+                }
+            }
+
+        } catch (e) {
+            message.textContent = e.message;
+
+            return;
+        }
+
+        // VERIFICATION DES DOUBLONS
+
+        const newProducts = manualPayload.filter(
+            item => item.action === 'new'
+        );
+
+        const knownProducts = new Set(
+            stockRows.map(
+                stock =>
+                    normalizeStorageName(
+                        stock.name
+                    ) +
+                    '|' +
+                    stock.storage
+            )
+        );
+
+        for (const item of newProducts) {
+            const key =
+                normalizeStorageName(item.name) +
+                '|' +
+                item.storage;
+
+            if (knownProducts.has(key)) {
                 message.textContent =
-                    'Vérifiez les informations de ' +
-                    entry.stock.name +
-                    '.';
+                    item.name +
+                    ' existe déjà dans cet emplacement. ' +
+                    'Choisissez le stock existant.';
 
                 return;
             }
 
-            payload.push({
-                id: entry.stock.id,
-                quantity: quantity,
-                checked_at:
-                    entry.stock.shopping_checked_at
-            });
+            knownProducts.add(key);
         }
 
         shoppingBusy = true;
@@ -689,35 +1620,77 @@ function storageDialog() {
         cancel.disabled = true;
 
         const controls = Array.from(
-            form.querySelectorAll('input')
+            form.querySelectorAll(
+                'input, select'
+            )
         );
 
-        const previousStates = controls.map(
-            input => input.disabled
-        );
-
-        for (const input of controls) {
-            input.disabled = true;
+        for (const control of controls) {
+            control.disabled = true;
         }
+
+        let automaticDone = 0;
+        let manualDone = 0;
 
         message.textContent =
             'Rangement en cours…';
 
         try {
-            const { data, error } = await client.rpc(
-                'store_automatic_shopping',
-                {
-                    p_household_id: home,
-                    p_items: payload
+            // RANGEMENT AUTOMATIQUE
+
+            if (automaticPayload.length) {
+                const { data, error } =
+                    await client.rpc(
+                        'store_automatic_shopping',
+                        {
+                            p_household_id: home,
+                            p_items: automaticPayload
+                        }
+                    );
+
+                if (error) throw error;
+
+                if (
+                    Number(data) !==
+                    automaticPayload.length
+                ) {
+                    throw Error(
+                        'Rangement automatique non confirmé'
+                    );
                 }
-            );
 
-            if (error) throw error;
+                automaticDone = Number(data);
+            }
 
-            if (Number(data) !== payload.length) {
-                throw Error(
-                    'Rangement non confirmé'
-                );
+            if (
+                epoch !== stockEpoch ||
+                home !== stockHome
+            ) return;
+
+            // RANGEMENT MANUEL
+
+            if (manualPayload.length) {
+                const { data, error } =
+                    await client.rpc(
+                        'store_manual_shopping',
+                        {
+                            p_household_id: home,
+                            p_items: manualPayload
+                        }
+                    );
+
+                if (error) throw error;
+
+                if (
+                    Number(data) !==
+                    manualPayload.length
+                ) {
+                    throw Error(
+                        'Rangement manuel non confirmé'
+                    );
+                }
+
+                manualDone = Number(data);
             }
 
             if (
@@ -734,6 +1707,13 @@ function storageDialog() {
                 home !== stockHome
             ) return;
 
+            await loadShopping();
+
+            if (
+                epoch !== stockEpoch ||
+                home !== stockHome
+            ) return;
+
             shoppingBusy = false;
 
             if (active === 'courses') {
@@ -741,8 +1721,8 @@ function storageDialog() {
             }
 
             alert(
-                payload.length +
-                ' produit(s) rangé(s) avec succès.'
+                (automaticDone + manualDone) +
+                ' produit(s) traité(s) avec succès.'
             );
 
         } catch (e) {
@@ -763,31 +1743,43 @@ function storageDialog() {
                 home !== stockHome
             ) return;
 
+            await loadShopping();
+
+            if (
+                epoch !== stockEpoch ||
+                home !== stockHome
+            ) return;
+
             shoppingBusy = false;
 
             if (dialog.open) {
-                message.textContent =
-                    'Rangement non confirmé. ' +
+                let text =
+                    'Le rangement complet ' +
+                    'n’a pas été confirmé. ';
+
+                if (automaticDone > 0) {
+                    text +=
+                        automaticDone +
+                        ' achat(s) automatique(s) ' +
+                        'déjà enregistré(s). ';
+                }
+
+                if (manualDone > 0) {
+                    text +=
+                        manualDone +
+                        ' achat(s) manuel(s) ' +
+                        'déjà enregistré(s). ';
+                }
+
+                text +=
                     'Fermez cette fenêtre et vérifiez ' +
-                    'vos stocks avant de réessayer.';
+                    'vos stocks et vos courses ' +
+                    'avant de réessayer.';
+
+                message.textContent = text;
 
                 save.disabled = true;
                 cancel.disabled = false;
-
-                for (let i = 0; i < controls.length; i++) {
-                    controls[i].disabled =
-                        previousStates[i];
-                }
-
-                dialog.addEventListener(
-                    'close',
-                    () => {
-                        if (active === 'courses') {
-                            render();
-                        }
-                    },
-                    { once: true }
-                );
 
             } else if (active === 'courses') {
                 render();
@@ -854,12 +1846,16 @@ function deleteShopping(x) {
 function shoppingDialog(x = null) {
     if (shoppingBusy || !stockHome) return;
 
-    const dialog = document.createElement('dialog');
-    const form = document.createElement('form');
+    const dialog =
+        document.createElement('dialog');
+
+    const form =
+        document.createElement('form');
 
     dialog.append(form);
 
-    const name = document.createElement('input');
+    const name =
+        document.createElement('input');
 
     name.value = x?.name || '';
     name.placeholder = 'Nom du produit';
@@ -867,7 +1863,8 @@ function shoppingDialog(x = null) {
     name.maxLength = 150;
     name.setAttribute('aria-label', 'Produit');
 
-    const quantity = document.createElement('input');
+    const quantity =
+        document.createElement('input');
 
     quantity.type = 'number';
     quantity.min = '0.001';
@@ -967,7 +1964,8 @@ function editShopping(x) {
 }
 
 function shoppingActions(x) {
-    const menu = document.createElement('details');
+    const menu =
+        document.createElement('details');
 
     menu.className = 'shopping-menu';
 
@@ -1006,7 +2004,8 @@ function shoppingActions(x) {
 // AFFICHAGE DES COURSES AUTOMATIQUES
 
 function renderAutomaticShoppingItem(x) {
-    const checked = Boolean(x.shopping_checked);
+    const checked =
+        Boolean(x.shopping_checked);
 
     const row = el(
         'div',
@@ -1016,7 +2015,8 @@ function renderAutomaticShoppingItem(x) {
             : 'shopping-row'
     );
 
-    const check = document.createElement('input');
+    const check =
+        document.createElement('input');
 
     check.type = 'checkbox';
     check.checked = checked;
@@ -1048,8 +2048,11 @@ function renderAutomaticShoppingItem(x) {
     );
 
     if (checked) {
-        title.style.textDecoration = 'line-through';
-        quantity.style.textDecoration = 'line-through';
+        title.style.textDecoration =
+            'line-through';
+
+        quantity.style.textDecoration =
+            'line-through';
     }
 
     row.append(
@@ -1072,7 +2075,8 @@ function renderManualShoppingItem(x) {
             : 'shopping-row'
     );
 
-    const check = document.createElement('input');
+    const check =
+        document.createElement('input');
 
     check.type = 'checkbox';
     check.checked = x.checked;
@@ -1107,8 +2111,11 @@ function renderManualShoppingItem(x) {
     );
 
     if (x.checked) {
-        title.style.textDecoration = 'line-through';
-        quantity.style.textDecoration = 'line-through';
+        title.style.textDecoration =
+            'line-through';
+
+        quantity.style.textDecoration =
+            'line-through';
     }
 
     row.append(
@@ -1140,9 +2147,10 @@ function renderCourses() {
     const automaticPurchased =
         getPurchasedAutomaticStocks();
 
-    const manualRows = shoppingHome === stockHome
-        ? shoppingRows
-        : [];
+    const manualRows =
+        shoppingHome === stockHome
+            ? shoppingRows
+            : [];
 
     const pending = manualRows.filter(
         x => !x.checked
@@ -1176,16 +2184,28 @@ function renderCourses() {
         }
     );
 
-    refresh.disabled = shoppingBusy || stockBusy;
+    refresh.disabled =
+        shoppingBusy || stockBusy;
 
     toolbar.append(refresh);
 
-    // BOUTON RANGER MES COURSES
+    // BOUTON UNIQUE DE RANGEMENT
 
-    if (automaticPurchased.length && !stockError) {
+    const availablePurchased =
+        automaticPurchased.length +
+        (
+            shoppingError
+                ? 0
+                : purchased.length
+        );
+
+    if (
+        availablePurchased > 0 &&
+        !stockError
+    ) {
         const store = btn(
             'Ranger mes courses (' +
-            automaticPurchased.length +
+            availablePurchased +
             ')',
             storageDialog
         );
@@ -1220,7 +2240,11 @@ function renderCourses() {
 
     if (shoppingError) {
         content.append(
-            el('p', shoppingError, 'warning')
+            el(
+                'p',
+                shoppingError,
+                'warning'
+            )
         );
     }
 
@@ -1232,7 +2256,11 @@ function renderCourses() {
 
     if (stockError) {
         content.append(
-            el('p', stockError, 'warning')
+            el(
+                'p',
+                stockError,
+                'warning'
+            )
         );
 
     } else {
