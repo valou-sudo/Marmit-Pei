@@ -660,18 +660,13 @@ function renderCourses() {
         automaticPurchased.length +
         purchased.length;
 
+    // BARRE D'OUTILS PRINCIPALE
+
     const toolbar = el(
         'div',
         '',
         'shopping-toolbar'
     );
-
-    const add = btn(
-        '+ Ajouter un produit',
-        () => shoppingDialog()
-    );
-
-    add.disabled = shoppingBusy;
 
     const refresh = btn(
         'Actualiser',
@@ -683,10 +678,7 @@ function renderCourses() {
 
     refresh.disabled = shoppingBusy;
 
-    toolbar.append(
-        add,
-        refresh
-    );
+    toolbar.append(refresh);
 
     content.append(
         el('h1', 'Mes courses'),
@@ -760,6 +752,25 @@ function renderCourses() {
     content.append(
         el('h2', 'Courses manuelles')
     );
+
+    // BOUTON D'AJOUT SOUS LA RUBRIQUE MANUELLE
+
+    const manualToolbar = el(
+        'div',
+        '',
+        'shopping-toolbar'
+    );
+
+    const add = btn(
+        '+ Ajouter un produit',
+        () => shoppingDialog()
+    );
+
+    add.disabled = shoppingBusy;
+
+    manualToolbar.append(add);
+
+    content.append(manualToolbar);
 
     const manualList = el(
         'section',
