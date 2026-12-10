@@ -239,6 +239,76 @@ async function changeShopping(action) {
     }
 }
 
+// VALIDATION DES COURSES AUTOMATIQUES
+
+async function toggleAutomaticShopping(x) {
+    if (shoppingBusy || !stockHome) return;
+
+    const home = stockHome;
+    const epoch = stockEpoch;
+    const previousChecked = Boolean(x.shopping_checked);
+    const newChecked = !previousChecked;
+
+    shoppingBusy = true;
+    shoppingError = '';
+
+    try {
+        const { data, error } = await client
+            .from('stock_items')
+            .update({
+                shopping_checked: newChecked,
+                shopping_checked_at: newChecked
+                    ? new Date().toISOString()
+                    : null
+            })
+            .eq('id', x.id)
+            .eq('household_id', home)
+            .eq('shopping_checked', previousChecked)
+            .select('id');
+
+        if (error) throw error;
+
+        if (!data?.length) {
+            throw Error('Modification non confirmée');
+        }
+
+        if (
+            epoch === stockEpoch &&
+            home === stockHome
+        ) {
+            await loadStocks();
+        }
+
+    } catch (e) {
+        if (
+            epoch === stockEpoch &&
+            home === stockHome
+        ) {
+            await loadStocks();
+
+            if (
+                epoch === stockEpoch &&
+                home === stockHome
+            ) {
+                shoppingError =
+                    'Validation impossible. Réessayez.';
+            }
+        }
+
+    } finally {
+        if (
+            epoch === stockEpoch &&
+            home === stockHome
+        ) {
+            shoppingBusy = false;
+
+            if (active === 'courses') {
+                render();
+            }
+        }
+    }
+}
+
 function addShopping(name, quantity, unit) {
     return changeShopping(() =>
         client.from('shopping_items')
@@ -432,6 +502,126 @@ function shoppingActions(x) {
     return menu;
 }
 
+// AFFICHAGE DES COURSES AUTOMATIQUES
+
+function renderAutomaticShoppingItem(x) {
+    const checked = Boolean(x.shopping_checked);
+
+    const row = el(
+        'div',
+        '',
+        checked
+            ? 'shopping-row shopping-checked'
+            : 'shopping-row'
+    );
+
+    const check = document.createElement('input');
+
+    check.type = 'checkbox';
+    check.checked = checked;
+    check.disabled = shoppingBusy;
+    check.className = 'shopping-checkbox';
+
+    check.setAttribute(
+        'aria-label',
+        checked
+            ? 'Annuler acheté : ' + x.name
+            : 'Marquer comme acheté : ' + x.name
+    );
+
+    check.onchange = async () => {
+        check.disabled = true;
+        await toggleAutomaticShopping(x);
+    };
+
+    const title = el(
+        'span',
+        x.name,
+        'shopping-name'
+    );
+
+    const quantity = el(
+        'span',
+        getAutomaticPurchase(x),
+        'shopping-quantity'
+    );
+
+    if (checked) {
+        title.style.textDecoration = 'line-through';
+        quantity.style.textDecoration = 'line-through';
+    }
+
+    row.append(
+        check,
+        title,
+        quantity
+    );
+
+    return row;
+}
+
+// AFFICHAGE DES COURSES MANUELLES
+
+function renderManualShoppingItem(x) {
+    const row = el(
+        'div',
+        '',
+        x.checked
+            ? 'shopping-row shopping-checked'
+            : 'shopping-row'
+    );
+
+    const check = document.createElement('input');
+
+    check.type = 'checkbox';
+    check.checked = x.checked;
+    check.disabled = shoppingBusy;
+    check.className = 'shopping-checkbox';
+
+    check.setAttribute(
+        'aria-label',
+        x.checked
+            ? 'Annuler acheté : ' + x.name
+            : 'Marquer comme acheté : ' + x.name
+    );
+
+    check.onchange = async () => {
+        check.disabled = true;
+        await toggleShopping(x);
+    };
+
+    const title = el(
+        'span',
+        x.name,
+        'shopping-name'
+    );
+
+    const quantity = el(
+        'span',
+        formatShoppingQuantity(
+            x.quantity,
+            x.unit
+        ),
+        'shopping-quantity'
+    );
+
+    if (x.checked) {
+        title.style.textDecoration = 'line-through';
+        quantity.style.textDecoration = 'line-through';
+    }
+
+    row.append(
+        check,
+        title,
+        quantity,
+        shoppingActions(x)
+    );
+
+    return row;
+}
+
+// PAGE MES COURSES
+
 function renderCourses() {
     const lowStocks = getLowStocks()
         .slice()
@@ -441,6 +631,14 @@ function renderCourses() {
                 'fr'
             )
         );
+
+    const automaticPending = lowStocks.filter(
+        x => !x.shopping_checked
+    );
+
+    const automaticPurchased = lowStocks.filter(
+        x => x.shopping_checked
+    );
 
     const manualRows = shoppingHome === stockHome
         ? shoppingRows
@@ -453,6 +651,14 @@ function renderCourses() {
     const purchased = manualRows.filter(
         x => x.checked
     );
+
+    const totalPending =
+        automaticPending.length +
+        pending.length;
+
+    const totalPurchased =
+        automaticPurchased.length +
+        purchased.length;
 
     const toolbar = el(
         'div',
@@ -467,12 +673,19 @@ function renderCourses() {
 
     add.disabled = shoppingBusy;
 
-    toolbar.append(
-        add,
-        btn('Actualiser', async () => {
+    const refresh = btn(
+        'Actualiser',
+        async () => {
             await loadStocks();
             await loadShopping();
-        })
+        }
+    );
+
+    refresh.disabled = shoppingBusy;
+
+    toolbar.append(
+        add,
+        refresh
     );
 
     content.append(
@@ -488,12 +701,18 @@ function renderCourses() {
         content.append(
             el(
                 'p',
-                (lowStocks.length + pending.length) +
+                totalPending +
                 ' produit(s) à acheter · ' +
-                purchased.length +
+                totalPurchased +
                 ' acheté(s)',
                 'shopping-counter'
             )
+        );
+    }
+
+    if (shoppingError) {
+        content.append(
+            el('p', shoppingError, 'warning')
         );
     }
 
@@ -524,31 +743,13 @@ function renderCourses() {
             );
         }
 
-        for (const x of lowStocks) {
-            const row = el(
-                'div',
-                '',
-                'shopping-row'
+        for (const x of [
+            ...automaticPending,
+            ...automaticPurchased
+        ]) {
+            automaticList.append(
+                renderAutomaticShoppingItem(x)
             );
-
-            const title = el(
-                'span',
-                x.name,
-                'shopping-name'
-            );
-
-            const quantity = el(
-                'span',
-                getAutomaticPurchase(x),
-                'shopping-quantity'
-            );
-
-            row.append(
-                title,
-                quantity
-            );
-
-            automaticList.append(row);
         }
 
         content.append(automaticList);
@@ -559,12 +760,6 @@ function renderCourses() {
     content.append(
         el('h2', 'Courses manuelles')
     );
-
-    if (shoppingError) {
-        content.append(
-            el('p', shoppingError, 'warning')
-        );
-    }
 
     const manualList = el(
         'section',
@@ -581,59 +776,13 @@ function renderCourses() {
         );
     }
 
-    for (const x of [...pending, ...purchased]) {
-        const row = el(
-            'div',
-            '',
-            x.checked
-                ? 'shopping-row shopping-checked'
-                : 'shopping-row'
+    for (const x of [
+        ...pending,
+        ...purchased
+    ]) {
+        manualList.append(
+            renderManualShoppingItem(x)
         );
-
-        const check = document.createElement('input');
-
-        check.type = 'checkbox';
-        check.checked = x.checked;
-        check.disabled = shoppingBusy;
-        check.className = 'shopping-checkbox';
-
-        check.setAttribute(
-            'aria-label',
-            x.checked
-                ? 'Annuler acheté : ' + x.name
-                : 'Marquer comme acheté : ' + x.name
-        );
-
-        check.onchange = async () => {
-            check.disabled = true;
-            await toggleShopping(x);
-        };
-
-        const title = el(
-            'span',
-            x.name,
-            'shopping-name'
-        );
-
-        if (x.checked) {
-            title.style.textDecoration = 'line-through';
-        }
-
-        row.append(
-            check,
-            title,
-            el(
-                'span',
-                formatShoppingQuantity(
-                    x.quantity,
-                    x.unit
-                ),
-                'shopping-quantity'
-            ),
-            shoppingActions(x)
-        );
-
-        manualList.append(row);
     }
 
     content.append(manualList);
