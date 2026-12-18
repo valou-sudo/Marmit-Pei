@@ -16,14 +16,11 @@
     // Les 16 photos sont réunies dans une seule image, de gauche à droite.
     const photoIndex = {
         'Riz, pâtes et féculents': 0,
-        'Légumineuses': 0,
         'Pâtes et riz': 0,
         'Conserves et bocaux': 1,
         'Conserves': 1,
         'Épices et condiments': 2,
-        'Sauces et condiments': 2,
         'Épices': 2,
-        'Sauces': 2,
         'Farines et pâtisserie': 3,
         'Pâtisserie': 3,
         'Huiles et vinaigres': 4,
@@ -32,24 +29,32 @@
         'Biscuits et gourmandises': 6,
         'Biscuits et goûters': 6,
         'Snacks': 6,
-        'Glaces et desserts': 6,
         'Boissons': 7,
         'Viandes et volailles': 8,
         'Viandes': 8,
-        'Charcuterie': 8,
         'Poissons et fruits de mer': 9,
         'Fruits et légumes': 10,
         'BOF et produits laitiers': 11,
         'Plats préparés': 12,
         'Plats préparés et restes': 12,
         'Plats maison': 12,
-        'Autres surgelés': 12,
         'Pains et viennoiseries': 13,
-        'Boulangerie': 13,
-        'Pâtes prêtes': 13,
         'Produits d’entretien': 14,
         'Entretien': 14,
         'Produits d’hygiène': 15
+    };
+
+    // La seconde planche possède 9 nouvelles photos, en 3 x 3.
+    const extraPhotoIndex = {
+        'Épicerie salée': 0,
+        'Légumineuses': 1,
+        'Sauces et condiments': 2,
+        'Sauces': 2,
+        'Charcuterie': 3,
+        'Pâtes prêtes': 4,
+        'Glaces et desserts': 5,
+        'Autres surgelés': 6,
+        'Boulangerie': 7
     };
 
     const style = document.createElement('style');
@@ -144,12 +149,21 @@
         tile.className = 'mp-category';
 
         const photo = el('span', '', 'mp-category-photo');
-        const index = Object.prototype.hasOwnProperty.call(photoIndex, category)
-            ? photoIndex[category] : 1;
+        const primary = Object.prototype.hasOwnProperty.call(photoIndex, category);
+        const extra = Object.prototype.hasOwnProperty.call(extraPhotoIndex, category);
+        const second = extra || !primary;
+        const columns = second ? 3 : 4;
+        const index = second
+            ? (extra ? extraPhotoIndex[category] : 8)
+            : photoIndex[category];
 
+        if (second) {
+            photo.style.backgroundImage = 'url("stock-categories-extra.webp")';
+            photo.style.backgroundSize = '300% 300%';
+        }
         photo.style.backgroundPosition =
-            (index % 4) * 100 / 3 + '% ' +
-            Math.floor(index / 4) * 100 / 3 + '%';
+            (index % columns) * 100 / (columns - 1) + '% ' +
+            Math.floor(index / columns) * 100 / (columns - 1) + '%';
 
         tile.append(
             photo,
