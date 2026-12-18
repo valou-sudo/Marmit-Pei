@@ -57,6 +57,12 @@
         'Boulangerie': 7
     };
 
+    // Deux photos dédiées, indépendantes des planches.
+    const individualPhotos = {
+        'Épicerie salée': 'stock-epicerie-salee.webp',
+        'Pâtes à tartiner et purées': 'stock-pates-tartiner.webp'
+    };
+
     const style = document.createElement('style');
     style.textContent = `
         .mp-grid {
@@ -164,6 +170,12 @@
         photo.style.backgroundPosition =
             (index % columns) * 100 / (columns - 1) + '% ' +
             Math.floor(index / columns) * 100 / (columns - 1) + '%';
+
+        if (Object.prototype.hasOwnProperty.call(individualPhotos, category)) {
+            photo.style.backgroundImage = 'url("' + individualPhotos[category] + '")';
+            photo.style.backgroundSize = '100% 100%';
+            photo.style.backgroundPosition = 'center';
+        }
 
         tile.append(
             photo,
