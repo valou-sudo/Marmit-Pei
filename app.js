@@ -32,6 +32,60 @@ function panel(title, items) {
     return p;
 }
 
+function stockSearchResult(row) {
+    const button = btn('', () => {
+        // Le stock a pu changer depuis l'affichage du résultat.
+        const current = stockRows.find(x => x.id === row.id);
+        if (!stockHome || stockBusy) return;
+        if (!current) {
+            render();
+            return;
+        }
+        editStock(current);
+    });
+
+    button.className = 'line';
+    Object.assign(button.style, {
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: '12px',
+        width: '100%',
+        background: '#fff',
+        color: '#315b43',
+        textAlign: 'left',
+        borderRadius: '0',
+        padding: '12px 0'
+    });
+
+    const info = el('div', '');
+    info.style.minWidth = '0';
+    info.style.overflowWrap = 'anywhere';
+
+    const name = el('strong', row.name);
+    name.style.display = 'block';
+
+    const location = STORAGE_LABELS[row.storage] || row.storage;
+    const details = el(
+        'small',
+        location + ' · ' + row.quantity + ' ' + row.unit,
+        'muted'
+    );
+    details.style.display = 'block';
+
+    const arrow = el('span', '›');
+    arrow.setAttribute('aria-hidden', 'true');
+    arrow.style.fontSize = '24px';
+
+    button.setAttribute('aria-label',
+        'Ouvrir ' + row.name + ' · ' + location
+    );
+
+    info.append(name, details);
+    button.append(info, arrow);
+    return button;
+}
+
 function restorePage(uid) {
     try {
         const saved = sessionStorage.getItem('marmit-page:' + uid);
@@ -78,14 +132,35 @@ function render() {
         let count = 0;
 
         for (const [id, title, desc, items] of pages) {
-            const matches = (
-                id === 'stocks'
-                ? stockRows.map(x => x.name + ' · ' + x.quantity + ' ' + x.unit)
-                : items
-            ).filter(x => x.toLocaleLowerCase('fr').includes(q));
+            const stockMatches = id === 'stocks'
+                ? stockRows.filter(x =>
+                    (x.name + ' · ' + x.quantity + ' ' + x.unit)
+                        .toLocaleLowerCase('fr').includes(q)
+                )
+                : [];
+
+            const matches = id === 'stocks'
+                ? stockMatches
+                : items.filter(x =>
+                    x.toLocaleLowerCase('fr').includes(q)
+                );
 
             if ((title + ' ' + desc).toLocaleLowerCase('fr').includes(q) || matches.length) {
-                const p = panel(title, matches);
+                const p = panel(
+                    title,
+                    id === 'stocks' ? [] : matches
+                );
+
+                if (id === 'stocks') {
+                    for (const row of stockMatches) {
+                        p.append(stockSearchResult(row));
+                    }
+
+                    if (stockError) {
+                        p.append(el('p', stockError, 'warning'));
+                    }
+                }
+
                 const b = el('button', 'Ouvrir');
                 b.onclick = () => show(id);
                 p.append(b);
@@ -95,7 +170,7 @@ function render() {
         }
 
         if (!count) {
-            content.append(el('p', 'Aucun résultat dans les exemples.'));
+            content.append(el('p', 'Aucun résultat trouvé.'));
         }
         return;
     }
